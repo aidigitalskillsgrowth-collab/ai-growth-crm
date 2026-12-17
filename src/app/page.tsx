@@ -319,6 +319,7 @@ export default function DashboardPage() {
   const [attachedFile, setAttachedFile] = useState<File | null>(null);
   const attachmentInputRef = useRef<HTMLInputElement>(null);
 
+  // AI Workflow Builder + Manual Follow-Up & Webinar Time Scheduler स्टेट
   const [workflowsList, setWorkflowsList] = useState<any[]>([]);
   const [wfLoading, setWfLoading] = useState<boolean>(false);
   const [newWfForm, setNewWfForm] = useState({
@@ -329,6 +330,14 @@ export default function DashboardPage() {
     lead_service: 'AI Digital Skills Masterclass',
     lead_value: '999',
   });
+
+  const [schedMode, setSchedMode] = useState<'followup' | 'webinar'>('followup');
+  const [schedPhone, setSchedPhone] = useState<string>('');
+  const [schedDelayDays, setSchedDelayDays] = useState<string>('2');
+  const [schedMinsBefore, setSchedMinsBefore] = useState<string>('30');
+  const [schedWebinarTime, setSchedWebinarTime] = useState<string>('');
+  const [schedMessage, setSchedMessage] = useState<string>('');
+  const [schedulingMsg, setSchedulingMsg] = useState<boolean>(false);
 
   const isAdminUser = loggedInEmail.trim().toLowerCase() === ADMIN_EMAIL.toLowerCase();
 
@@ -471,6 +480,53 @@ export default function DashboardPage() {
       alert(`❌ एरर: ${err?.message || 'WhatsApp मेसेज पाठवता आला नाही.'}`);
     } finally {
       setSendingManualReply(false);
+    }
+  };
+
+  const handleScheduleManualMessage = async () => {
+    const phoneId = String(clientSettings.metaPhoneId || '').trim();
+    if (!phoneId) {
+      alert('⚠️ आधी Settings मध्ये Meta Phone Number ID सेव्ह करा!');
+      return;
+    }
+    if (!schedMessage.trim()) {
+      alert('कृपया पाठवायचा मेसेज टाका!');
+      return;
+    }
+
+    setSchedulingMsg(true);
+    try {
+      const res = await fetch('/api/cron/followups', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: schedMode,
+          metaPhoneId: phoneId,
+          clientEmail: loggedInEmail.toLowerCase(),
+          phone: schedPhone.trim(),
+          delayDays: Number(schedDelayDays || 0),
+          delayHours: 0,
+          webinarTimeIso: schedWebinarTime ? new Date(schedWebinarTime).toISOString() : '',
+          minutesBefore: Number(schedMinsBefore || 30),
+          messageText: schedMessage.trim(),
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.error || 'शेड्यूल होऊ शकले नाही.');
+      }
+
+      setSchedMessage('');
+      alert(
+        `✅ ${data.scheduledCount} नंबरसाठी मेसेज शेड्यूल झाला! वेळेवर पाठवला जाईल: ${new Date(
+          data.sendAt
+        ).toLocaleString()}`
+      );
+    } catch (err: any) {
+      alert(`❌ त्रुटी: ${err?.message || 'शेड्यूल करताना अडचण आली.'}`);
+    } finally {
+      setSchedulingMsg(false);
     }
   };
 
@@ -2486,6 +2542,7 @@ export default function DashboardPage() {
               </div>
             )}
 
+            {/* AI Workflow Builder + Manual Follow-Up & Webinar Time Scheduler */}
             {activeTab === 'workflow' && (
               <div className="space-y-6 text-xs">
                 <div className="bg-[#0d1424] border border-blue-500/30 rounded-3xl p-6 space-y-6 shadow-2xl">
@@ -2506,6 +2563,96 @@ export default function DashboardPage() {
                     <span className="px-3.5 py-1.5 bg-emerald-950 text-emerald-400 border border-emerald-500/40 rounded-full font-bold text-[10px] flex items-center gap-1.5">
                       <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span> Live Webhook Connected
                     </span>
+                  </div>
+
+                  {/* Manual Follow-Up & Webinar Time Scheduler */}
+                  <div className="bg-[#080b12] border border-emerald-500/40 rounded-2xl p-5 space-y-4">
+                    <div className="flex items-center justify-between flex-wrap gap-2">
+                      <span className="text-emerald-400 font-bold text-xs">
+                        ⏰ Manual Follow-Up & Webinar Time Scheduler (स्वतः वेळ आणि मेसेज ठरवा)
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+                      <div>
+                        <label className="block text-slate-300 font-bold mb-1">प्रकार निवडा</label>
+                        <select
+                          value={schedMode}
+                          onChange={(e) => setSchedMode(e.target.value as 'followup' | 'webinar')}
+                          className="w-full bg-[#07090e] border border-slate-700 rounded-xl p-2.5 text-white outline-none cursor-pointer"
+                        >
+                          <option value="followup">Delayed Follow-Up (दिवस / तासांनी)</option>
+                          <option value="webinar">Webinar Reminder (वेळ व मिनिटे आधी)</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-slate-300 font-bold mb-1">
+                          विशिष्ट नंबर (रिकामे ठेवल्यास सर्व Leads ना जाईल)
+                        </label>
+                        <input
+                          type="text"
+                          value={schedPhone}
+                          onChange={(e) => setSchedPhone(e.target.value)}
+                          placeholder="उदा. 9876543210 (ऐच्छिक)"
+                          className="w-full bg-[#07090e] border border-slate-700 rounded-xl p-2.5 text-white font-mono outline-none"
+                        />
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-slate-300 font-bold mb-1">दिवस / तास</label>
+                          <input
+                            type="number"
+                            value={schedDelayDays}
+                            onChange={(e) => setSchedDelayDays(e.target.value)}
+                            min="0"
+                            className="w-full bg-[#07090e] border border-slate-700 rounded-xl p-2.5 text-emerald-400 font-bold outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-slate-300 font-bold mb-1">Webinar Min Before</label>
+                          <input
+                            type="number"
+                            value={schedMinsBefore}
+                            onChange={(e) => setSchedMinsBefore(e.target.value)}
+                            min="0"
+                            className="w-full bg-[#07090e] border border-slate-700 rounded-xl p-2.5 text-blue-400 font-bold outline-none"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                      <div>
+                        <label className="block text-slate-300 font-bold mb-1">
+                          Webinar तारीख व वेळ (फक्त Webinar Reminder साठी)
+                        </label>
+                        <input
+                          type="datetime-local"
+                          value={schedWebinarTime}
+                          onChange={(e) => setSchedWebinarTime(e.target.value)}
+                          className="w-full bg-[#07090e] border border-slate-700 rounded-xl p-2.5 text-white outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-slate-300 font-bold mb-1">पाठवायचा मेसेज *</label>
+                        <input
+                          type="text"
+                          value={schedMessage}
+                          onChange={(e) => setSchedMessage(e.target.value)}
+                          placeholder="उदा. नमस्कार! आपला वेबिनार लवकरच सुरू होत आहे..."
+                          className="w-full bg-[#07090e] border border-slate-700 rounded-xl p-2.5 text-white outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={schedulingMsg}
+                      onClick={handleScheduleManualMessage}
+                      className="px-6 py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl shadow-lg cursor-pointer"
+                    >
+                      {schedulingMsg ? 'शेड्यूल करत आहे...' : '🗓️ Schedule Manual Message / Reminder'}
+                    </button>
                   </div>
 
                   <form onSubmit={handleCreateLiveWorkflow} className="bg-[#080b12] border border-blue-500/40 rounded-2xl p-5 space-y-4">
