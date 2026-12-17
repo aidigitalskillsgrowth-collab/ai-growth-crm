@@ -342,33 +342,37 @@ export default function DashboardPage() {
     return cleaned || raw;
   };
 
-  const inboxContacts = Array.from(
-    new Map(
-      dbMessages
-        .filter((m) => {
-          const senderStr = String(m?.sender || '').toLowerCase();
-          const isOut =
-            m?.direction === 'outgoing' ||
-            senderStr.startsWith('ai auto-reply') ||
-            senderStr.startsWith('you');
-          return !isOut || Boolean(m?.customer_phone);
-        })
-        .map((m) => {
-          const key = normalizePhoneKey(m);
-          const rawPhone = String(m?.customer_phone || m?.sender || key).trim();
-          return [
-            key,
-            {
-              key,
-              rawPhone,
-              lastText: m?.text || '',
-              time: m?.created_at || '',
-            },
-          ];
-        })
-        .filter(([key]) => Boolean(key))
-    ).values()
-  );
+  const inboxContacts = (() => {
+    const contactMap = new Map<
+      string,
+      { key: string; rawPhone: string; lastText: string; time: string }
+    >();
+
+    for (const m of dbMessages) {
+      const senderStr = String(m?.sender || '').toLowerCase();
+      const isOut =
+        m?.direction === 'outgoing' ||
+        senderStr.startsWith('ai auto-reply') ||
+        senderStr.startsWith('you');
+
+      if (isOut && !m?.customer_phone) continue;
+
+      const key = normalizePhoneKey(m);
+      if (!key) continue;
+
+      if (!contactMap.has(key)) {
+        const rawPhone = String(m?.customer_phone || m?.sender || key).trim();
+        contactMap.set(key, {
+          key,
+          rawPhone,
+          lastText: m?.text || '',
+          time: m?.created_at || '',
+        });
+      }
+    }
+
+    return Array.from(contactMap.values());
+  })();
 
   useEffect(() => {
     if (inboxContacts.length > 0 && !selectedInboxPhone) {
@@ -1229,6 +1233,7 @@ export default function DashboardPage() {
     alert('नवीन मेसेज टेम्पलेट यशस्वीरीत्या तयार झाले!');
   };
 
+  // Ad Launcher (Meta) व Live Lead Webhook Simulator स्टेट
   const [isMetaConnected, setIsMetaConnected] = useState(false);
   const [metaAdAccount] = useState('act_982347892347');
   const [adBudget, setAdBudget] = useState(500);
@@ -2261,6 +2266,7 @@ export default function DashboardPage() {
               </div>
             )}
 
+            {/* Ad Launcher (Meta) + Live Webhook URL + 1-Click Test Lead Sender */}
             {activeTab === 'meta_ads' && (
               <div className="space-y-6 text-xs">
                 <div className="bg-[#0d1424] border border-blue-500/30 rounded-3xl p-6 space-y-5 shadow-xl">
@@ -2306,6 +2312,7 @@ export default function DashboardPage() {
                   </div>
                 </div>
 
+                {/* Facebook & Instagram Lead Ads Live Webhook URL */}
                 <div className="bg-[#0d1424] border border-slate-800 rounded-3xl p-6 space-y-4 shadow-xl">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
@@ -2328,6 +2335,7 @@ export default function DashboardPage() {
                   </div>
                 </div>
 
+                {/* 1-Click Live Test Lead Simulator */}
                 <div className="bg-[#0d1424] border border-emerald-500/30 rounded-3xl p-6 space-y-4 shadow-xl">
                   <div>
                     <h4 className="font-black text-white text-sm">🧪 1-Click Live Test Lead Sender (Leads Directory & Pipeline मध्ये तपासा)</h4>
@@ -2438,6 +2446,7 @@ export default function DashboardPage() {
               </div>
             )}
 
+            {/* खरा AI Workflow Builder */}
             {activeTab === 'workflow' && (
               <div className="space-y-6 text-xs">
                 <div className="bg-[#0d1424] border border-blue-500/30 rounded-3xl p-6 space-y-6 shadow-2xl">
