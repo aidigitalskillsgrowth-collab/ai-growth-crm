@@ -319,7 +319,7 @@ export default function DashboardPage() {
   const [attachedFile, setAttachedFile] = useState<File | null>(null);
   const attachmentInputRef = useRef<HTMLInputElement>(null);
 
-  // AI Workflow Builder + Manual Follow-Up & Webinar Time Scheduler स्टेट
+  // AI Workflow Builder + Manual Follow-Up & Webinar Time Scheduler + Live Tracking Queue
   const [workflowsList, setWorkflowsList] = useState<any[]>([]);
   const [wfLoading, setWfLoading] = useState<boolean>(false);
   const [newWfForm, setNewWfForm] = useState({
@@ -338,6 +338,10 @@ export default function DashboardPage() {
   const [schedWebinarTime, setSchedWebinarTime] = useState<string>('');
   const [schedMessage, setSchedMessage] = useState<string>('');
   const [schedulingMsg, setSchedulingMsg] = useState<boolean>(false);
+
+  const [scheduledQueue, setScheduledQueue] = useState<any[]>([]);
+  const [queueLoading, setQueueLoading] = useState<boolean>(false);
+  const [sendingNowId, setSendingNowId] = useState<string>('');
 
   const isAdminUser = loggedInEmail.trim().toLowerCase() === ADMIN_EMAIL.toLowerCase();
 
@@ -483,6 +487,34 @@ export default function DashboardPage() {
     }
   };
 
+  const fetchScheduledQueue = async () => {
+    setQueueLoading(true);
+    try {
+      const phoneId = String(clientSettings.metaPhoneId || '').trim();
+      const email = String(loggedInEmail || '').trim().toLowerCase();
+      let query = supabase
+        .from('scheduled_followups')
+        .select('*')
+        .order('send_at', { ascending: false })
+        .limit(50);
+
+      if (phoneId) {
+        query = query.eq('meta_phone_id', phoneId);
+      } else if (email) {
+        query = query.ilike('client_email', email);
+      }
+
+      const { data, error } = await query;
+      if (!error && data) {
+        setScheduledQueue(data);
+      }
+    } catch (e) {
+      console.error('Scheduled queue fetch error:', e);
+    } finally {
+      setQueueLoading(false);
+    }
+  };
+
   const handleScheduleManualMessage = async () => {
     const phoneId = String(clientSettings.metaPhoneId || '').trim();
     if (!phoneId) {
@@ -518,6 +550,7 @@ export default function DashboardPage() {
       }
 
       setSchedMessage('');
+      await fetchScheduledQueue();
       alert(
         `✅ ${data.scheduledCount} नंबरसाठी मेसेज शेड्यूल झाला! वेळेवर पाठवला जाईल: ${new Date(
           data.sendAt
@@ -528,6 +561,33 @@ export default function DashboardPage() {
     } finally {
       setSchedulingMsg(false);
     }
+  };
+
+  const handleSendScheduledNow = async (itemId: string) => {
+    setSendingNowId(itemId);
+    try {
+      const res = await fetch('/api/cron/followups', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: itemId }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.error || 'मेसेज पाठवता आला नाही.');
+      }
+      await fetchScheduledQueue();
+      alert(`✅ मेसेज तात्काळ +${data.sentTo} वर पाठवला गेला!`);
+    } catch (err: any) {
+      alert(`❌ त्रुटी: ${err?.message || 'Send Now अयशस्वी.'}`);
+    } finally {
+      setSendingNowId('');
+    }
+  };
+
+  const handleCancelScheduledItem = async (itemId: string) => {
+    if (!confirm('हा शेड्यूल केलेला मेसेज रद्द (Delete) करायचा का?')) return;
+    await supabase.from('scheduled_followups').delete().eq('id', itemId);
+    await fetchScheduledQueue();
   };
 
   const fetchClientWorkflows = async () => {
@@ -654,6 +714,7 @@ export default function DashboardPage() {
     }
     if (activeTab === 'workflow' && isLoggedIn && !isSubscriptionExpired) {
       fetchClientWorkflows();
+      fetchScheduledQueue();
     }
     if ((activeTab === 'leads' || activeTab === 'pipeline' || activeTab === 'dashboard') && isLoggedIn && !isSubscriptionExpired) {
       fetchClientLeadsFromSupabase();
@@ -2542,7 +2603,7 @@ export default function DashboardPage() {
               </div>
             )}
 
-            {/* AI Workflow Builder + Manual Follow-Up & Webinar Time Scheduler */}
+            {/* AI Workflow Builder + Manual Follow-Up & Webinar Time Scheduler + Live Tracking Queue */}
             {activeTab === 'workflow' && (
               <div className="space-y-6 text-xs">
                 <div className="bg-[#0d1424] border border-blue-500/30 rounded-3xl p-6 space-y-6 shadow-2xl">
@@ -2599,7 +2660,7 @@ export default function DashboardPage() {
                       </div>
                       <div className="grid grid-cols-2 gap-2">
                         <div>
-                          <label className="block text-slate-300 font-bold mb-1">दिवस / तास</label>
+                          <label className="block text-slate-300 font-bold mb-1">दिवस (Delay Days)</label>
                           <input
                             type="number"
                             value={schedDelayDays}
@@ -2653,6 +2714,110 @@ export default function DashboardPage() {
                     >
                       {schedulingMsg ? 'शेड्यूल करत आहे...' : '🗓️ Schedule Manual Message / Reminder'}
                     </button>
+                  </div>
+
+                  {/* Live Scheduled Follow-Ups & Webinar Reminders Queue */}
+                  <div className="bg-[#080b12] border border-amber-500/30 rounded-2xl p-5 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+                      <div>
+                        <h3 className="font-black text-white text-sm">
+                          📋 Scheduled Follow-Ups & Webinar Reminders Queue ({scheduledQueue.length})
+                        </h3>
+                        <p className="text-[11px] text-slate-400">
+                          इथून तुम्ही सर्व पेंडिंग किंवा पाठवलेले मेसेजेस पाहू शकता आणि हवे तेव्हा <b>Send Now</b> किंवा <b>Cancel</b> करू शकता.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={fetchScheduledQueue}
+                        className="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl font-bold cursor-pointer"
+                      >
+                        🔄 Refresh Queue
+                      </button>
+                    </div>
+
+                    {queueLoading ? (
+                      <p className="text-slate-400 py-6 text-center">लोड होत आहे...</p>
+                    ) : scheduledQueue.length === 0 ? (
+                      <p className="text-slate-500 py-6 text-center">
+                        सध्या कोणताही शेड्यूल केलेला फॉलो-अप किंवा वेबिनार रिमाइंडर नाही.
+                      </p>
+                    ) : (
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left min-w-[760px] text-xs">
+                          <thead className="bg-[#0d1424] text-slate-400 uppercase text-[10px]">
+                            <tr>
+                              <th className="p-3">Customer Phone</th>
+                              <th className="p-3">Type</th>
+                              <th className="p-3">Scheduled Time</th>
+                              <th className="p-3">Message</th>
+                              <th className="p-3">Status</th>
+                              <th className="p-3 text-center">Actions</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-800 text-slate-300">
+                            {scheduledQueue.map((item) => {
+                              const isPending = item.status === 'pending';
+                              const isSent = item.status === 'sent';
+                              return (
+                                <tr key={item.id} className="hover:bg-slate-900/40">
+                                  <td className="p-3 font-mono font-bold text-blue-400">
+                                    +{item.customer_phone}
+                                  </td>
+                                  <td className="p-3">
+                                    <span className="px-2 py-0.5 rounded-lg bg-slate-800 text-slate-200 text-[10px] font-bold">
+                                      {item.campaign_type === 'webinar_reminder'
+                                        ? '⏰ Webinar'
+                                        : '🔁 Follow-Up'}
+                                    </span>
+                                  </td>
+                                  <td className="p-3 font-mono text-[11px]">
+                                    {item.send_at ? new Date(item.send_at).toLocaleString() : '-'}
+                                  </td>
+                                  <td className="p-3 max-w-[260px] truncate" title={item.message_text}>
+                                    {item.message_text}
+                                  </td>
+                                  <td className="p-3">
+                                    <span
+                                      className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
+                                        isSent
+                                          ? 'bg-emerald-950 text-emerald-400 border border-emerald-500/30'
+                                          : isPending
+                                          ? 'bg-amber-950 text-amber-400 border border-amber-500/30'
+                                          : 'bg-rose-950 text-rose-400 border border-rose-500/30'
+                                      }`}
+                                    >
+                                      {isSent ? '✅ Sent' : isPending ? '⏳ Pending' : '❌ Failed'}
+                                    </span>
+                                  </td>
+                                  <td className="p-3 text-center">
+                                    <div className="flex items-center justify-center gap-2">
+                                      {isPending && (
+                                        <button
+                                          type="button"
+                                          disabled={sendingNowId === item.id}
+                                          onClick={() => handleSendScheduledNow(item.id)}
+                                          className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg font-bold text-[10px] cursor-pointer"
+                                        >
+                                          {sendingNowId === item.id ? 'Sending...' : '🚀 Send Now'}
+                                        </button>
+                                      )}
+                                      <button
+                                        type="button"
+                                        onClick={() => handleCancelScheduledItem(item.id)}
+                                        className="px-2.5 py-1 bg-rose-600/20 text-rose-400 hover:bg-rose-600 hover:text-white rounded-lg font-bold text-[10px] cursor-pointer"
+                                      >
+                                        🗑️ Cancel
+                                      </button>
+                                    </div>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
                   </div>
 
                   <form onSubmit={handleCreateLiveWorkflow} className="bg-[#080b12] border border-blue-500/40 rounded-2xl p-5 space-y-4">

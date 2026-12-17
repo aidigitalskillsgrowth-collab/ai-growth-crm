@@ -8,7 +8,74 @@ const getSupabase = () => {
   return createClient(url, key);
 };
 
-// १. वेळ आलेले मेसेजेस ठराविक गॅपने (gapMinutes) पाठवणे (GET / Cron)
+async function dispatchSingleScheduledItem(supabase: any, item: any) {
+  const phoneId = String(item.meta_phone_id || '').trim();
+  let cleanPhone = String(item.customer_phone || '').replace(/\D/g, '');
+  if (cleanPhone.length === 10) cleanPhone = `91${cleanPhone}`;
+
+  if (!phoneId || !cleanPhone) {
+    await supabase.from('scheduled_followups').update({ status: 'failed' }).eq('id', item.id);
+    return { ok: false, error: 'Missing phone or meta_phone_id' };
+  }
+
+  const { data: client } = await supabase
+    .from('client_settings')
+    .select('accessToken')
+    .eq('metaPhoneId', phoneId)
+    .maybeSingle();
+
+  const accessToken = String(
+    client?.accessToken || process.env.WHATSAPP_ACCESS_TOKEN || ''
+  ).trim();
+
+  if (!accessToken) {
+    return { ok: false, error: 'Missing WhatsApp Access Token' };
+  }
+
+  const waRes = await fetch(
+    `https://graph.facebook.com/v21.0/${encodeURIComponent(phoneId)}/messages`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        messaging_product: 'whatsapp',
+        to: cleanPhone,
+        type: 'text',
+        text: { body: String(item.message_text || '') },
+      }),
+    }
+  );
+
+  const waData = await waRes.json().catch(() => ({}));
+
+  if (waRes.ok) {
+    await supabase
+      .from('scheduled_followups')
+      .update({ status: 'sent', sent_at: new Date().toISOString() })
+      .eq('id', item.id);
+
+    await supabase.from('messages').insert([
+      {
+        sender: item.campaign_type === 'webinar_reminder' ? 'Webinar Reminder' : 'Scheduled Follow-Up',
+        customer_phone: cleanPhone,
+        text: String(item.message_text || ''),
+        meta_phone_id: phoneId,
+        direction: 'outgoing',
+        sender_type: 'ai',
+      },
+    ] as any);
+
+    return { ok: true, sentTo: cleanPhone };
+  }
+
+  await supabase.from('scheduled_followups').update({ status: 'failed' }).eq('id', item.id);
+  return { ok: false, error: waData?.error?.message || 'Meta API error' };
+}
+
+// १. वेळ आलेले मेसेजेस पाठवणे (GET / Cron)
 export async function GET(request: NextRequest) {
   try {
     const supabase = getSupabase();
@@ -31,7 +98,6 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ success: true, processed: 0, message: 'No due messages right now.' });
     }
 
-    // जर gapMinutes > 0 असेल, तर शेवटचा मेसेज कधी गेला ते तपासून पुढचा मेसेज तितक्या मिनिटांनी पाठवणे
     if (gapMinutes > 0) {
       const { data: lastSent } = await supabase
         .from('scheduled_followups')
@@ -58,85 +124,25 @@ export async function GET(request: NextRequest) {
     }
 
     const item = dueItems[0];
-    const phoneId = String(item.meta_phone_id || '').trim();
-    let cleanPhone = String(item.customer_phone || '').replace(/\D/g, '');
-    if (cleanPhone.length === 10) cleanPhone = `91${cleanPhone}`;
+    const result = await dispatchSingleScheduledItem(supabase, item);
 
-    if (!phoneId || !cleanPhone) {
-      await supabase.from('scheduled_followups').update({ status: 'failed' }).eq('id', item.id);
-      return NextResponse.json({ success: false, error: 'Missing phone or meta_phone_id' }, { status: 400 });
+    if (!result.ok) {
+      return NextResponse.json({ success: false, error: result.error }, { status: 400 });
     }
 
-    const { data: client } = await supabase
-      .from('client_settings')
-      .select('accessToken')
-      .eq('metaPhoneId', phoneId)
-      .maybeSingle();
-
-    const accessToken = String(
-      client?.accessToken || process.env.WHATSAPP_ACCESS_TOKEN || ''
-    ).trim();
-
-    if (!accessToken) {
-      return NextResponse.json({ success: false, error: 'Missing WhatsApp Access Token' }, { status: 400 });
-    }
-
-    const waRes = await fetch(
-      `https://graph.facebook.com/v21.0/${encodeURIComponent(phoneId)}/messages`,
-      {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          messaging_product: 'whatsapp',
-          to: cleanPhone,
-          type: 'text',
-          text: { body: String(item.message_text || '') },
-        }),
-      }
-    );
-
-    const waData = await waRes.json().catch(() => ({}));
-
-    if (waRes.ok) {
-      await supabase
-        .from('scheduled_followups')
-        .update({ status: 'sent', sent_at: new Date().toISOString() })
-        .eq('id', item.id);
-
-      await supabase.from('messages').insert([
-        {
-          sender: item.campaign_type === 'webinar_reminder' ? 'Webinar Reminder' : 'Scheduled Follow-Up',
-          customer_phone: cleanPhone,
-          text: String(item.message_text || ''),
-          meta_phone_id: phoneId,
-          direction: 'outgoing',
-          sender_type: 'ai',
-        },
-      ] as any);
-
-      return NextResponse.json({ success: true, processed: 1, sentTo: cleanPhone, id: item.id });
-    }
-
-    await supabase.from('scheduled_followups').update({ status: 'failed' }).eq('id', item.id);
-    return NextResponse.json(
-      { success: false, error: waData?.error?.message || 'Meta API error' },
-      { status: 400 }
-    );
+    return NextResponse.json({ success: true, processed: 1, sentTo: result.sentTo, id: item.id });
   } catch (err: any) {
     return NextResponse.json({ success: false, error: err?.message || 'Cron error' }, { status: 500 });
   }
 }
 
-// २. मॅन्युअल Follow-up (दिवस/तास) किंवा Webinar Reminder (वेळ व मिनिटे आधी) शेड्यूल करणे (POST)
+// २. मॅन्युअल Follow-up किंवा Webinar Reminder शेड्यूल करणे (POST)
 export async function POST(request: NextRequest) {
   try {
     const supabase = getSupabase();
     const body = await request.json();
 
-    const mode = String(body?.mode || 'followup').trim(); // 'followup' | 'webinar'
+    const mode = String(body?.mode || 'followup').trim();
     const metaPhoneId = String(body?.metaPhoneId || '').trim();
     const clientEmail = String(body?.clientEmail || '').trim().toLowerCase();
     const messageText = String(body?.messageText || '').trim();
@@ -213,5 +219,37 @@ export async function POST(request: NextRequest) {
     });
   } catch (err: any) {
     return NextResponse.json({ error: err?.message || 'Schedule failed' }, { status: 500 });
+  }
+}
+
+// ३. एखादा शेड्यूल केलेला मेसेज तात्काळ (Send Now) पाठवणे (PATCH)
+export async function PATCH(request: NextRequest) {
+  try {
+    const supabase = getSupabase();
+    const body = await request.json();
+    const id = String(body?.id || '').trim();
+
+    if (!id) {
+      return NextResponse.json({ error: 'Scheduled item ID required.' }, { status: 400 });
+    }
+
+    const { data: item, error } = await supabase
+      .from('scheduled_followups')
+      .select('*')
+      .eq('id', id)
+      .maybeSingle();
+
+    if (error || !item) {
+      return NextResponse.json({ error: 'शेड्यूल केलेला मेसेज सापडला नाही.' }, { status: 404 });
+    }
+
+    const result = await dispatchSingleScheduledItem(supabase, item);
+    if (!result.ok) {
+      return NextResponse.json({ success: false, error: result.error }, { status: 400 });
+    }
+
+    return NextResponse.json({ success: true, sentTo: result.sentTo });
+  } catch (err: any) {
+    return NextResponse.json({ success: false, error: err?.message || 'Send Now failed' }, { status: 500 });
   }
 }
