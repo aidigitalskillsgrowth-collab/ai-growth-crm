@@ -5,7 +5,8 @@ async function sendWhatsAppReply(
   phoneNumberId: string,
   accessToken: string,
   toPhone: string,
-  replyText: string
+  replyText: string,
+  supabase?: any
 ): Promise<boolean> {
   const url = `https://graph.facebook.com/v21.0/${encodeURIComponent(phoneNumberId)}/messages`;
   const res = await fetch(url, {
@@ -26,6 +27,33 @@ async function sendWhatsAppReply(
     console.error('Meta Send Message Error:', JSON.stringify(data));
     return false;
   }
+  console.log('Meta Send Message Success:', JSON.stringify(data));
+
+  // पाठवलेला AI / Workflow ऑटो-रिप्लाय Inbox मध्ये दिसण्यासाठी सेव्ह करणे
+  if (supabase) {
+    const { error: outErr } = await supabase.from('messages').insert([
+      {
+        sender: 'AI Auto-Reply',
+        customer_phone: toPhone,
+        text: replyText,
+        meta_phone_id: phoneNumberId,
+        direction: 'outgoing',
+        sender_type: 'ai',
+      },
+    ] as any);
+
+    // जर customer_phone / direction कॉलम नसतील तर साध्या स्ट्रक्चरवर fallback
+    if (outErr) {
+      await supabase.from('messages').insert([
+        {
+          sender: `AI Auto-Reply ➔ ${toPhone}`,
+          text: replyText,
+          meta_phone_id: phoneNumberId,
+        },
+      ] as any);
+    }
+  }
+
   return true;
 }
 
@@ -68,14 +96,27 @@ export async function POST(request: NextRequest) {
       if (supabaseUrl && supabaseKey) {
         const supabase = createClient(supabaseUrl, supabaseKey);
 
-        // १. Inbox मध्ये मेसेज सेव्ह करणे
-        await supabase.from('messages').insert([
+        // १. ग्राहकाचा इनकमिंग मेसेज सेव्ह करणे
+        const { error } = await supabase.from('messages').insert([
           {
             sender: senderPhone,
+            customer_phone: senderPhone,
             text: messageText,
             meta_phone_id: phoneNumberId || null,
+            direction: 'incoming',
+            sender_type: 'customer',
           },
         ] as any);
+
+        if (error) {
+          await supabase.from('messages').insert([
+            {
+              sender: senderPhone,
+              text: messageText,
+              meta_phone_id: phoneNumberId || null,
+            },
+          ] as any);
+        }
 
         if (phoneNumberId && message.text?.body) {
           const { data: client } = await supabase
@@ -89,6 +130,7 @@ export async function POST(request: NextRequest) {
             (client?.plan_expires_at && new Date(client.plan_expires_at).getTime() < Date.now());
 
           if (isPlanExpired) {
+            console.log('Skipping Auto-Reply: Client subscription expired for', phoneNumberId);
             return NextResponse.json({ success: true, expired: true }, { status: 200 });
           }
 
@@ -116,7 +158,7 @@ export async function POST(request: NextRequest) {
           const systemPrompt = String(client?.systemPrompt || '').trim();
           const autoReplyEnabled = client?.aiAutoReply !== false;
 
-          // २. AI Workflow Builder मधील सक्रिय नियम (Triggers) तपासणे
+          // २. AI Workflow Builder मधील सक्रिय नियम तपासणे
           const lowerMsg = messageText.toLowerCase();
           const { data: activeWorkflows } = await supabase
             .from('workflows')
@@ -139,7 +181,7 @@ export async function POST(request: NextRequest) {
             }
           }
 
-          // ३. जर Workflow मॅच झाला तर लीड आपोआप Leads Directory मध्ये सेव्ह करणे
+          // ३. वर्कफ्लो मॅच झाल्यास लीड सेव्ह/अपडेट करणे
           if (matchedWorkflow) {
             const cleanPhone = senderPhone.replace(/^91/, '');
             const { data: existingLead } = await supabase
@@ -176,11 +218,15 @@ export async function POST(request: NextRequest) {
             }
           }
 
-          // ४. रिप्लाय पाठवणे (Workflow Custom Reply किंवा Gemini AI Reply)
+          // ४. ऑटो-रिप्लाय पाठवणे व Inbox मध्ये सेव्ह करणे
           if (autoReplyEnabled && hasModuleAccess && accessToken) {
             let finalReply = '';
 
-            if (matchedWorkflow && matchedWorkflow.action_type === 'custom_reply' && matchedWorkflow.reply_template) {
+            if (
+              matchedWorkflow &&
+              matchedWorkflow.action_type === 'custom_reply' &&
+              matchedWorkflow.reply_template
+            ) {
               finalReply = String(matchedWorkflow.reply_template)
                 .replace(/\{Name\}/gi, contactName || 'मित्र')
                 .replace(/\{Service\}/gi, matchedWorkflow.lead_service || 'आमची सेवा')
@@ -216,7 +262,7 @@ export async function POST(request: NextRequest) {
               } कडून आपला मेसेज प्राप्त झाला आहे. आम्ही लवकरच आपल्याशी संपर्क साधतो.`;
             }
 
-            await sendWhatsAppReply(phoneNumberId, accessToken, senderPhone, finalReply);
+            await sendWhatsAppReply(phoneNumberId, accessToken, senderPhone, finalReply, supabase);
           }
         }
       }
