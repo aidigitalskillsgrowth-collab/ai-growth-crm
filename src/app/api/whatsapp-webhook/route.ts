@@ -1,6 +1,79 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 
+async function resolveIncomingMediaUrl(
+  message: any,
+  accessToken: string,
+  supabase: any
+): Promise<string | null> {
+  try {
+    if (!accessToken || !supabase) return null;
+
+    const msgType = String(message?.type || '').toLowerCase();
+    const mediaObj =
+      msgType === 'image'
+        ? message?.image
+        : msgType === 'document'
+        ? message?.document
+        : null;
+
+    const mediaId = String(mediaObj?.id || '').trim();
+    if (!mediaId) return null;
+
+    const metaInfoRes = await fetch(
+      `https://graph.facebook.com/v21.0/${encodeURIComponent(mediaId)}`,
+      {
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+      }
+    );
+    const metaInfo = await metaInfoRes.json().catch(() => ({}));
+    const downloadUrl = String(metaInfo?.url || '').trim();
+    const mimeType = String(metaInfo?.mime_type || mediaObj?.mime_type || 'application/octet-stream');
+
+    if (!metaInfoRes.ok || !downloadUrl) return null;
+
+    const binRes = await fetch(downloadUrl, {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    });
+    if (!binRes.ok) return null;
+
+    const arrayBuffer = await binRes.arrayBuffer();
+    const buffer = Buffer.from(arrayBuffer);
+
+    let ext = 'bin';
+    if (mimeType.includes('jpeg') || mimeType.includes('jpg')) ext = 'jpg';
+    else if (mimeType.includes('png')) ext = 'png';
+    else if (mimeType.includes('webp')) ext = 'webp';
+    else if (mimeType.includes('pdf')) ext = 'pdf';
+
+    const fileName = `incoming/${Date.now()}_${mediaId}.${ext}`;
+    const { error: upErr } = await supabase.storage
+      .from('whatsapp-attachments')
+      .upload(fileName, buffer, {
+        contentType: mimeType,
+        upsert: false,
+      });
+
+    if (upErr) {
+      console.error('Incoming media upload error:', upErr.message);
+      return null;
+    }
+
+    const { data: pubData } = supabase.storage
+      .from('whatsapp-attachments')
+      .getPublicUrl(fileName);
+
+    return String(pubData?.publicUrl || '').trim() || null;
+  } catch (err) {
+    console.error('resolveIncomingMediaUrl error:', err);
+    return null;
+  }
+}
+
 async function sendWhatsAppReply(
   phoneNumberId: string,
   accessToken: string,
@@ -46,13 +119,17 @@ async function sendWhatsAppReply(
         {
           sender: `AI Auto-Reply ➔ ${toPhone}`,
           text: replyText,
-          meta_phone_id: phoneNumberId,
+          meta_phone_id: phoneIdSafe(phoneNumberId),
         },
       ] as any);
     }
   }
 
   return true;
+}
+
+function phoneIdSafe(id: string) {
+  return String(id || '').trim();
 }
 
 export async function GET(request: NextRequest) {
@@ -85,7 +162,10 @@ export async function POST(request: NextRequest) {
     if (messages && messages.length > 0) {
       const message = messages[0];
       const senderPhone = String(message.from || '').trim();
-      const messageText = String(message.text?.body || 'Media/Non-text Message').trim();
+      const rawText = String(message.text?.body || '').trim();
+      const captionText = String(
+        message.image?.caption || message.document?.caption || ''
+      ).trim();
 
       const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
       const supabaseKey =
@@ -94,7 +174,33 @@ export async function POST(request: NextRequest) {
       if (supabaseUrl && supabaseKey) {
         const supabase = createClient(supabaseUrl, supabaseKey);
 
-        // १. ग्राहकाचा इनकमिंग मेसेज सेव्ह करणे
+        let client: any = null;
+        if (phoneNumberId) {
+          const { data } = await supabase
+            .from('client_settings')
+            .select('*')
+            .eq('metaPhoneId', phoneNumberId)
+            .maybeSingle();
+          client = data;
+        }
+
+        const accessToken = String(
+          client?.accessToken || process.env.WHATSAPP_ACCESS_TOKEN || ''
+        ).trim();
+
+        let messageText = rawText;
+        if (!messageText) {
+          const mediaPublicUrl = await resolveIncomingMediaUrl(message, accessToken, supabase);
+          const docLabel = message?.document?.filename ? ` (${message.document.filename})` : '';
+          if (mediaPublicUrl) {
+            messageText = captionText
+              ? `${captionText}\n📎 Media${docLabel}: ${mediaPublicUrl}`
+              : `📎 Media${docLabel}: ${mediaPublicUrl}`;
+          } else {
+            messageText = captionText || 'Media/Non-text Message';
+          }
+        }
+
         const { error } = await supabase.from('messages').insert([
           {
             sender: senderPhone,
@@ -117,12 +223,6 @@ export async function POST(request: NextRequest) {
         }
 
         if (phoneNumberId && message.text?.body) {
-          const { data: client } = await supabase
-            .from('client_settings')
-            .select('*')
-            .eq('metaPhoneId', phoneNumberId)
-            .maybeSingle();
-
           const isPlanExpired =
             client?.billing_cycle === 'expired' ||
             (client?.plan_expires_at && new Date(client.plan_expires_at).getTime() < Date.now());
@@ -150,13 +250,9 @@ export async function POST(request: NextRequest) {
             apiKey = String(adminRow?.geminiApiKey || '').trim();
           }
 
-          const accessToken = String(
-            client?.accessToken || process.env.WHATSAPP_ACCESS_TOKEN || ''
-          ).trim();
           const systemPrompt = String(client?.systemPrompt || '').trim();
           const autoReplyEnabled = client?.aiAutoReply !== false;
 
-          // २. AI Workflow Builder मधील सक्रिय नियम तपासणे
           const lowerMsg = messageText.toLowerCase();
           const { data: activeWorkflows } = await supabase
             .from('workflows')
@@ -179,7 +275,6 @@ export async function POST(request: NextRequest) {
             }
           }
 
-          // ३. वर्कफ्लो मॅच झाल्यास लीड सेव्ह/अपडेट करणे
           if (matchedWorkflow) {
             const cleanPhone = senderPhone.replace(/^91/, '');
             const { data: existingLead } = await supabase
@@ -216,7 +311,6 @@ export async function POST(request: NextRequest) {
             }
           }
 
-          // ४. ऑटो-रिप्लाय पाठवणे व Inbox मध्ये सेव्ह करणे
           if (autoReplyEnabled && hasModuleAccess && accessToken) {
             let finalReply = '';
 
@@ -262,7 +356,6 @@ export async function POST(request: NextRequest) {
 
             await sendWhatsAppReply(phoneNumberId, accessToken, senderPhone, finalReply, supabase);
 
-            // ५. २ दिवसांचा (48 तासांचा) ऑटो फॉलो-अप शेड्यूल करणे
             try {
               const cleanTargetPhone = senderPhone.replace(/\D/g, '');
               const twoDaysLaterIso = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString();
@@ -288,7 +381,7 @@ export async function POST(request: NextRequest) {
                       contactName || 'मित्र'
                     } जी! 🙏 दोन दिवसांपूर्वी आपण *${
                       client?.businessName || 'AI Digital Skills Growth'
-                    }* शी संपर्क साधला होता. आपल्याला काही प्रश्न असतील किंवा पुढील माहिती हवी असेल तर नक्की रिप्लाय करा.`,
+                    }* शी संपर्क साधला होता. आपल्याला काही प्रश्न असतील किंवा पुढील माहिती/ऑफर हवी असेल तर नक्की रिप्लाय करा.`,
                     send_at: twoDaysLaterIso,
                     status: 'pending',
                   },

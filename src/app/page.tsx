@@ -319,6 +319,21 @@ export default function DashboardPage() {
   const [attachedFile, setAttachedFile] = useState<File | null>(null);
   const attachmentInputRef = useRef<HTMLInputElement>(null);
 
+  const quickReplyPresets = [
+    {
+      label: '💳 UPI Payment Details',
+      text: `नमस्कार! 🙏 पेमेंटसाठी UPI ID: ${clientSettings.upiId || ADMIN_UPI_ID} आहे. पेमेंट केल्यावर स्क्रीनशॉट पाठवा.`,
+    },
+    {
+      label: '🎓 Masterclass / Offer Info',
+      text: `नमस्कार! 🙏 *${clientSettings.businessName || 'AI Digital Skills Growth'}* मध्ये आपले स्वागत आहे. कोर्स/सेवेची संपूर्ण माहिती व फी मी पाठवत आहे.`,
+    },
+    {
+      label: '⏰ Webinar Link Reminder',
+      text: 'नमस्कार! 🙏 आपला लाईव्ह वेबिनार लवकरच सुरू होत आहे. कृपया वेळेवर जॉईन व्हा.',
+    },
+  ];
+
   // AI Workflow Builder + Manual Follow-Up & Webinar Time Scheduler + Live Tracking Queue
   const [workflowsList, setWorkflowsList] = useState<any[]>([]);
   const [wfLoading, setWfLoading] = useState<boolean>(false);
@@ -344,6 +359,51 @@ export default function DashboardPage() {
   const [sendingNowId, setSendingNowId] = useState<string>('');
 
   const isAdminUser = loggedInEmail.trim().toLowerCase() === ADMIN_EMAIL.toLowerCase();
+
+  const extractUrlFromMessageText = (txt: string): string | null => {
+    const match = String(txt || '').match(/https?:\/\/[^\s]+/i);
+    return match ? match[0] : null;
+  };
+
+  const renderMessageBodyWithMedia = (txt: string) => {
+    const raw = String(txt || '');
+    const mediaUrl = extractUrlFromMessageText(raw);
+    if (!mediaUrl) {
+      return <p className="whitespace-pre-wrap break-words">{raw}</p>;
+    }
+
+    const cleanUrl = mediaUrl.split('?')[0].toLowerCase();
+    const isImage = /\.(jpg|jpeg|png|webp|gif)$/i.test(cleanUrl);
+    const captionOnly = raw
+      .replace(/📎\s*Media(?:\s*\([^)]+\))?:\s*/gi, '')
+      .replace(/📎\s*Attachment(?:\s*\([^)]+\))?:\s*/gi, '')
+      .replace(mediaUrl, '')
+      .trim();
+
+    return (
+      <div className="space-y-2">
+        {captionOnly && <p className="whitespace-pre-wrap break-words">{captionOnly}</p>}
+        {isImage ? (
+          <a href={mediaUrl} target="_blank" rel="noreferrer" className="block">
+            <img
+              src={mediaUrl}
+              alt="WhatsApp Media"
+              className="max-h-52 rounded-xl border border-slate-700 object-contain bg-black/40"
+            />
+          </a>
+        ) : (
+          <a
+            href={mediaUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-600/20 hover:bg-blue-600/30 text-blue-300 border border-blue-500/40 rounded-xl font-bold text-[11px]"
+          >
+            <ExternalLink size={13} /> 📄 Attachment उघडा / डाउनलोड करा
+          </a>
+        )}
+      </div>
+    );
+  };
 
   const normalizePhoneKey = (m: ChatMessage) => {
     const raw = String(m?.customer_phone || m?.sender || m?.phone || m?.from || m?.wa_id || '').trim();
@@ -2982,7 +3042,7 @@ export default function DashboardPage() {
               </div>
             )}
 
-            {/* 2-Way WhatsApp Live Inbox + JPG/PNG/PDF Attachment */}
+            {/* 2-Way WhatsApp Live Inbox + Incoming Media Preview + Quick Replies */}
             {activeTab === 'inbox' && (
               <div className="space-y-4 text-xs">
                 <div className="flex flex-wrap items-center justify-between bg-[#0d1424] border border-slate-800 p-4 rounded-2xl gap-3">
@@ -3065,7 +3125,7 @@ export default function DashboardPage() {
                             {selectedInboxPhone ? `💬 Chat with +91 ${selectedInboxPhone}` : 'सर्व मेसेजेस'}
                           </h4>
                           <p className="text-[10px] text-slate-400">
-                            ग्राहकाचा मेसेज, AI ऑटो-रिप्लाय, मॅन्युअल रिप्लाय आणि JPG/PNG/PDF अटॅचमेंट
+                            Incoming Photo/PDF Preview, Quick Replies आणि मॅन्युअल रिप्लाय
                           </p>
                         </div>
                       </div>
@@ -3095,7 +3155,7 @@ export default function DashboardPage() {
                                       : 'bg-slate-800 text-slate-100'
                                   }`}
                                 >
-                                  <p className="whitespace-pre-wrap break-words">{msg.text || ''}</p>
+                                  {renderMessageBodyWithMedia(msg.text || '')}
                                   {msg.created_at && (
                                     <span className="text-[9px] text-slate-400 block mt-1 font-mono">
                                       {new Date(msg.created_at).toLocaleString()}
@@ -3106,6 +3166,21 @@ export default function DashboardPage() {
                             );
                           })
                         )}
+                      </div>
+
+                      {/* 1-Click Quick Reply Buttons */}
+                      <div className="flex flex-wrap gap-1.5 mb-2">
+                        {quickReplyPresets.map((qp, i) => (
+                          <button
+                            key={i}
+                            type="button"
+                            disabled={!selectedInboxPhone || sendingManualReply}
+                            onClick={() => setManualReplyInput(qp.text)}
+                            className="px-2.5 py-1 bg-slate-800/90 hover:bg-blue-600/30 text-slate-200 hover:text-blue-300 border border-slate-700 rounded-lg font-bold text-[10px] cursor-pointer transition"
+                          >
+                            {qp.label}
+                          </button>
+                        ))}
                       </div>
 
                       {attachedFile && (
