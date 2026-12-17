@@ -185,6 +185,9 @@ interface Appointment {
 interface ChatMessage {
   id?: string;
   sender?: string;
+  customer_phone?: string;
+  direction?: string;
+  sender_type?: string;
   phone?: string;
   from?: string;
   wa_id?: string;
@@ -308,8 +311,12 @@ export default function DashboardPage() {
   ]);
   const [selectedPipeline, setSelectedPipeline] = useState('default_main');
 
+  // WhatsApp 2-Way Chat Inbox स्टेट व फंक्शन्स
   const [dbMessages, setDbMessages] = useState<ChatMessage[]>([]);
   const [inboxLoading, setInboxLoading] = useState<boolean>(false);
+  const [selectedInboxPhone, setSelectedInboxPhone] = useState<string>('');
+  const [manualReplyInput, setManualReplyInput] = useState<string>('');
+  const [sendingManualReply, setSendingManualReply] = useState<boolean>(false);
 
   // खऱ्या AI Workflow Builder साठी स्टेट व फंक्शन्स
   const [workflowsList, setWorkflowsList] = useState<any[]>([]);
@@ -324,6 +331,100 @@ export default function DashboardPage() {
   });
 
   const isAdminUser = loggedInEmail.trim().toLowerCase() === ADMIN_EMAIL.toLowerCase();
+
+  const normalizePhoneKey = (m: ChatMessage) => {
+    const raw = String(m?.customer_phone || m?.sender || m?.phone || m?.from || m?.wa_id || '').trim();
+    const cleaned = raw
+      .replace(/ai auto-reply\s*➔?/gi, '')
+      .replace(/you\s*➔?/gi, '')
+      .replace(/\D/g, '')
+      .replace(/^91/, '');
+    return cleaned || raw;
+  };
+
+  const inboxContacts = Array.from(
+    new Map(
+      dbMessages
+        .filter((m) => {
+          const senderStr = String(m?.sender || '').toLowerCase();
+          const isOut =
+            m?.direction === 'outgoing' ||
+            senderStr.startsWith('ai auto-reply') ||
+            senderStr.startsWith('you');
+          return !isOut || Boolean(m?.customer_phone);
+        })
+        .map((m) => {
+          const key = normalizePhoneKey(m);
+          const rawPhone = String(m?.customer_phone || m?.sender || key).trim();
+          return [
+            key,
+            {
+              key,
+              rawPhone,
+              lastText: m?.text || '',
+              time: m?.created_at || '',
+            },
+          ];
+        })
+        .filter(([key]) => Boolean(key))
+    ).values()
+  );
+
+  useEffect(() => {
+    if (inboxContacts.length > 0 && !selectedInboxPhone) {
+      setSelectedInboxPhone(inboxContacts[0].key);
+    }
+  }, [dbMessages, selectedInboxPhone]);
+
+  const activeConversationMessages = dbMessages
+    .filter((m) => {
+      if (!selectedInboxPhone) return true;
+      const msgPhoneKey = normalizePhoneKey(m);
+      const senderStr = String(m?.sender || '').toLowerCase();
+      if (msgPhoneKey === selectedInboxPhone) return true;
+      if (senderStr.includes(selectedInboxPhone)) return true;
+      return false;
+    })
+    .slice()
+    .reverse();
+
+  const handleSendManualWhatsAppReply = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const textToSend = manualReplyInput.trim();
+    const targetPhone = selectedInboxPhone;
+
+    if (!targetPhone) {
+      alert('कृपया डावीकडून एखादा नंबर निवडा!');
+      return;
+    }
+    if (!textToSend) return;
+
+    setSendingManualReply(true);
+    try {
+      const res = await fetch('/api/send-whatsapp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          toPhone: targetPhone,
+          messageText: textToSend,
+          metaPhoneId: String(clientSettings.metaPhoneId || '').trim(),
+          clientEmail: String(loggedInEmail || '').trim().toLowerCase(),
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.error || 'मेसेज पाठवताना त्रुटी आली.');
+      }
+
+      setManualReplyInput('');
+      await fetchSupabaseMessages();
+    } catch (err: any) {
+      alert(`❌ एरर: ${err?.message || 'WhatsApp मेसेज पाठवता आला नाही.'}`);
+    } finally {
+      setSendingManualReply(false);
+    }
+  };
 
   const fetchClientWorkflows = async () => {
     setWfLoading(true);
@@ -1128,7 +1229,6 @@ export default function DashboardPage() {
     alert('नवीन मेसेज टेम्पलेट यशस्वीरीत्या तयार झाले!');
   };
 
-  // Ad Launcher (Meta) व Live Lead Webhook Simulator स्टेट
   const [isMetaConnected, setIsMetaConnected] = useState(false);
   const [metaAdAccount] = useState('act_982347892347');
   const [adBudget, setAdBudget] = useState(500);
@@ -2161,7 +2261,6 @@ export default function DashboardPage() {
               </div>
             )}
 
-            {/* Ad Launcher (Meta) + Live Webhook URL + 1-Click Test Lead Sender */}
             {activeTab === 'meta_ads' && (
               <div className="space-y-6 text-xs">
                 <div className="bg-[#0d1424] border border-blue-500/30 rounded-3xl p-6 space-y-5 shadow-xl">
@@ -2207,7 +2306,6 @@ export default function DashboardPage() {
                   </div>
                 </div>
 
-                {/* Facebook & Instagram Lead Ads Live Webhook URL */}
                 <div className="bg-[#0d1424] border border-slate-800 rounded-3xl p-6 space-y-4 shadow-xl">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
@@ -2230,7 +2328,6 @@ export default function DashboardPage() {
                   </div>
                 </div>
 
-                {/* 1-Click Live Test Lead Simulator */}
                 <div className="bg-[#0d1424] border border-emerald-500/30 rounded-3xl p-6 space-y-4 shadow-xl">
                   <div>
                     <h4 className="font-black text-white text-sm">🧪 1-Click Live Test Lead Sender (Leads Directory & Pipeline मध्ये तपासा)</h4>
@@ -2341,7 +2438,6 @@ export default function DashboardPage() {
               </div>
             )}
 
-            {/* खरा AI Workflow Builder */}
             {activeTab === 'workflow' && (
               <div className="space-y-6 text-xs">
                 <div className="bg-[#0d1424] border border-blue-500/30 rounded-3xl p-6 space-y-6 shadow-2xl">
@@ -2526,17 +2622,22 @@ export default function DashboardPage() {
               </div>
             )}
 
+            {/* 2-Way WhatsApp Live Inbox: क्लिक करता येणारी नंबर यादी, संभाषण आणि थेट रिप्लाय बॉक्स */}
             {activeTab === 'inbox' && (
               <div className="space-y-4 text-xs">
                 <div className="flex flex-wrap items-center justify-between bg-[#0d1424] border border-slate-800 p-4 rounded-2xl gap-3">
                   <div className="flex items-center gap-2">
                     <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
                     <span className="font-bold text-white">
-                      WhatsApp Live Inbox ({clientSettings.whatsappNumber || 'Not Connected'})
+                      WhatsApp 2-Way Live Inbox ({clientSettings.whatsappNumber || 'Not Connected'})
                     </span>
                   </div>
                   <div className="flex items-center gap-2">
-                    <button onClick={fetchSupabaseMessages} className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl font-bold flex items-center gap-1.5 shadow cursor-pointer">
+                    <button
+                      type="button"
+                      onClick={fetchSupabaseMessages}
+                      className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl font-bold flex items-center gap-1.5 shadow cursor-pointer"
+                    >
                       <RefreshCw size={14} /> 🔄 मेसेजेस रिफ्रेश करा
                     </button>
                     <span className="px-2.5 py-1 bg-emerald-950 text-emerald-400 rounded-xl border border-emerald-500/30 font-bold">
@@ -2545,47 +2646,133 @@ export default function DashboardPage() {
                   </div>
                 </div>
 
-                <div className="bg-[#0d1424] border border-slate-800 rounded-3xl p-5 space-y-3 min-h-[500px] shadow-2xl">
-                  {!clientSettings.metaPhoneId ? (
-                    <div className="text-center py-24 space-y-3">
-                      <p className="text-amber-400 font-bold text-sm">तुमचा Meta Phone Number ID अजून जोडलेला नाही.</p>
-                      <p className="text-slate-400 text-xs">
-                        कृपया <b>Settings & Meta API</b> मध्ये जाऊन तुमचा WhatsApp नंबर, Meta Phone Number ID आणि Access Token सेव्ह करा.
-                      </p>
-                      <button
-                        onClick={() => setActiveTab('settings')}
-                        className="px-4 py-2 bg-blue-600 text-white rounded-xl font-bold cursor-pointer"
-                      >
-                        Settings उघडा
-                      </button>
+                {!clientSettings.metaPhoneId ? (
+                  <div className="bg-[#0d1424] border border-slate-800 rounded-3xl p-12 text-center space-y-3">
+                    <p className="text-amber-400 font-bold text-sm">तुमचा Meta Phone Number ID अजून जोडलेला नाही.</p>
+                    <p className="text-slate-400 text-xs">
+                      कृपया <b>Settings & Meta API</b> मध्ये जाऊन तुमचा WhatsApp नंबर, Meta Phone Number ID आणि Access Token सेव्ह करा.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('settings')}
+                      className="px-4 py-2 bg-blue-600 text-white rounded-xl font-bold cursor-pointer"
+                    >
+                      Settings उघडा
+                    </button>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 min-h-[540px]">
+                    <div className="lg:col-span-4 bg-[#0d1424] border border-slate-800 rounded-3xl p-4 space-y-2.5 overflow-y-auto max-h-[580px]">
+                      <div className="font-bold text-slate-300 border-b border-slate-800 pb-2 flex justify-between items-center">
+                        <span>Contacts ({inboxContacts.length})</span>
+                        <span className="text-[10px] text-slate-400">नंबरवर क्लिक करा</span>
+                      </div>
+
+                      {inboxLoading ? (
+                        <p className="text-slate-400 text-center py-12">लोड होत आहे...</p>
+                      ) : inboxContacts.length === 0 ? (
+                        <p className="text-slate-500 text-center py-12">अजून कोणतेही मेसेजेस आलेले नाहीत.</p>
+                      ) : (
+                        inboxContacts.map((c) => {
+                          const isSelected = selectedInboxPhone === c.key;
+                          return (
+                            <button
+                              key={c.key}
+                              type="button"
+                              onClick={() => setSelectedInboxPhone(c.key)}
+                              className={`w-full text-left p-3.5 rounded-2xl border transition cursor-pointer ${
+                                isSelected
+                                  ? 'bg-blue-600/20 border-blue-500 text-white'
+                                  : 'bg-[#080b12] border-slate-800 text-slate-300 hover:border-slate-700'
+                              }`}
+                            >
+                              <div className="flex justify-between items-center">
+                                <span className="font-mono font-bold text-xs text-blue-400">
+                                  📞 {c.rawPhone}
+                                </span>
+                              </div>
+                              <p className="text-xs text-slate-300 truncate mt-1">{c.lastText}</p>
+                            </button>
+                          );
+                        })
+                      )}
                     </div>
-                  ) : inboxLoading ? (
-                    <p className="text-slate-400 text-center py-20 font-bold text-sm">मेसेजेस लोड होत आहेत...</p>
-                  ) : dbMessages.length === 0 ? (
-                    <div className="text-center py-24 space-y-2">
-                      <p className="text-slate-300 font-bold text-sm">तुमच्या WhatsApp नंबरवर अजून कोणतेही मेसेजेस आलेले नाहीत.</p>
-                      <p className="text-slate-500 text-xs">तुमच्या जोडलेल्या WhatsApp नंबरवर मेसेज आल्यानंतर ते इथे दिसतील.</p>
-                    </div>
-                  ) : (
-                    <div className="space-y-3">
-                      {dbMessages.map((msg, idx) => (
-                        <div key={msg.id || idx} className="bg-[#080b12] border border-slate-700/80 p-4 rounded-2xl flex flex-col md:flex-row justify-between items-start md:items-center gap-3 shadow-lg">
-                          <div className="space-y-1.5">
-                            <span className="text-blue-400 font-bold text-xs flex items-center gap-1.5 font-mono">
-                              📞 Sender Number: {msg.sender || 'Unknown'}
-                            </span>
-                            <p className="text-white text-sm font-semibold">
-                              💬 Message: {msg.text || 'Media/Non-text Message'}
-                            </p>
-                          </div>
-                          <span className="text-[11px] text-slate-400 font-mono bg-slate-900 px-3 py-1 rounded-xl border border-slate-800">
-                            {msg.created_at ? new Date(msg.created_at).toLocaleString() : ''}
-                          </span>
+
+                    <div className="lg:col-span-8 bg-[#0d1424] border border-slate-800 rounded-3xl p-4 flex flex-col justify-between h-[580px]">
+                      <div className="border-b border-slate-800 pb-3 flex justify-between items-center">
+                        <div>
+                          <h4 className="font-black text-white text-sm font-mono">
+                            {selectedInboxPhone ? `💬 Chat with +91 ${selectedInboxPhone}` : 'सर्व मेसेजेस'}
+                          </h4>
+                          <p className="text-[10px] text-slate-400">
+                            ग्राहकाचा मेसेज, AI ऑटो-रिप्लाय आणि तुमचा थेट रिप्लाय
+                          </p>
                         </div>
-                      ))}
+                      </div>
+
+                      <div className="flex-1 overflow-y-auto space-y-3 my-3 p-3 bg-[#080b12] rounded-2xl border border-slate-800">
+                        {activeConversationMessages.length === 0 ? (
+                          <p className="text-slate-500 text-center py-16">या नंबरवर संभाषण नाही.</p>
+                        ) : (
+                          activeConversationMessages.map((msg, idx) => {
+                            const isOut =
+                              msg?.direction === 'outgoing' ||
+                              String(msg?.sender || '').toLowerCase().startsWith('ai auto-reply') ||
+                              String(msg?.sender || '').toLowerCase().startsWith('you');
+
+                            return (
+                              <div
+                                key={msg.id || idx}
+                                className={`flex flex-col ${isOut ? 'items-end' : 'items-start'}`}
+                              >
+                                <span className="text-[10px] text-slate-400 mb-1 px-1">
+                                  {isOut ? (msg.sender || 'Reply') : (msg.sender || 'Customer')}
+                                </span>
+                                <div
+                                  className={`p-3 rounded-2xl max-w-[80%] text-xs ${
+                                    isOut
+                                      ? 'bg-emerald-600/25 border border-emerald-500/40 text-emerald-100'
+                                      : 'bg-slate-800 text-slate-100'
+                                  }`}
+                                >
+                                  <p className="whitespace-pre-wrap">{msg.text || ''}</p>
+                                  {msg.created_at && (
+                                    <span className="text-[9px] text-slate-400 block mt-1 font-mono">
+                                      {new Date(msg.created_at).toLocaleString()}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
+
+                      <form onSubmit={handleSendManualWhatsAppReply} className="flex gap-2 pt-1">
+                        <input
+                          type="text"
+                          value={manualReplyInput}
+                          onChange={(e) => setManualReplyInput(e.target.value)}
+                          placeholder={
+                            selectedInboxPhone
+                              ? `${selectedInboxPhone} ला थेट WhatsApp रिप्लाय लिहा...`
+                              : 'आधी डावीकडून नंबर निवडा...'
+                          }
+                          disabled={!selectedInboxPhone || sendingManualReply}
+                          className="flex-1 bg-[#080b12] border border-slate-700 rounded-xl px-4 py-3 text-xs text-white outline-none focus:border-blue-500"
+                        />
+                        <button
+                          type="submit"
+                          disabled={!selectedInboxPhone || sendingManualReply || !manualReplyInput.trim()}
+                          className="px-5 py-3 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold rounded-xl flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Send size={14} />
+                          <span>{sendingManualReply ? 'पाठवत आहे...' : 'Send'}</span>
+                        </button>
+                      </form>
                     </div>
-                  )}
-                </div>
+                  </div>
+                )}
               </div>
             )}
 
