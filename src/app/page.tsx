@@ -12,7 +12,7 @@ import {
   Eye, Mic, MicOff, Star, Image as ImageIcon, Loader2, Printer,
   CreditCard, Landmark, ShieldCheck, DollarSign, Receipt, Radio,
   Sliders, MessageCircle, BarChart3, ChevronRight, Pause, Lock, CheckCircle, LogOut, KeyRound, Mail, User, Home, Save, Globe,
-  BarChart, PieChart, Users2, SendHorizonal, CalendarDays, Bell, CheckCheck
+  BarChart, PieChart, Users2, SendHorizonal, CalendarDays, Bell, CheckCheck, Paperclip
 } from 'lucide-react';
 
 const supabaseUrl = 'https://yvaqrcdqehybzlnpwaeb.supabase.co';
@@ -292,7 +292,6 @@ export default function DashboardPage() {
     PLAN_PRESETS.whatsapp_starter.modules
   );
 
-  // Admin Client List Modal व Management
   const [allClientsList, setAllClientsList] = useState<any[]>([]);
   const [isClientListModalOpen, setIsClientListModalOpen] = useState<boolean>(false);
   const [clientSearchTerm, setClientSearchTerm] = useState<string>('');
@@ -311,14 +310,15 @@ export default function DashboardPage() {
   ]);
   const [selectedPipeline, setSelectedPipeline] = useState('default_main');
 
-  // WhatsApp 2-Way Chat Inbox स्टेट व फंक्शन्स
+  // WhatsApp 2-Way Chat Inbox + Attachment स्टेट
   const [dbMessages, setDbMessages] = useState<ChatMessage[]>([]);
   const [inboxLoading, setInboxLoading] = useState<boolean>(false);
   const [selectedInboxPhone, setSelectedInboxPhone] = useState<string>('');
   const [manualReplyInput, setManualReplyInput] = useState<string>('');
   const [sendingManualReply, setSendingManualReply] = useState<boolean>(false);
+  const [attachedFile, setAttachedFile] = useState<File | null>(null);
+  const attachmentInputRef = useRef<HTMLInputElement>(null);
 
-  // खऱ्या AI Workflow Builder साठी स्टेट व फंक्शन्स
   const [workflowsList, setWorkflowsList] = useState<any[]>([]);
   const [wfLoading, setWfLoading] = useState<boolean>(false);
   const [newWfForm, setNewWfForm] = useState({
@@ -392,6 +392,16 @@ export default function DashboardPage() {
     .slice()
     .reverse();
 
+  const handleAttachmentFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0] || null;
+    if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      alert('कृपया 10 MB पेक्षा लहान फाईल (JPG/PNG/PDF) निवडा.');
+      return;
+    }
+    setAttachedFile(file);
+  };
+
   const handleSendManualWhatsAppReply = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     const textToSend = manualReplyInput.trim();
@@ -401,16 +411,48 @@ export default function DashboardPage() {
       alert('कृपया डावीकडून एखादा नंबर निवडा!');
       return;
     }
-    if (!textToSend) return;
+    if (!textToSend && !attachedFile) return;
 
     setSendingManualReply(true);
     try {
+      let attachmentUrl = '';
+      let attachmentType = '';
+      let attachmentName = '';
+
+      if (attachedFile) {
+        const safeName = attachedFile.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+        const filePath = `inbox/${Date.now()}_${safeName}`;
+
+        const { error: uploadErr } = await supabase.storage
+          .from('whatsapp-attachments')
+          .upload(filePath, attachedFile, {
+            cacheControl: '3600',
+            upsert: false,
+            contentType: attachedFile.type || 'application/octet-stream',
+          });
+
+        if (uploadErr) {
+          throw new Error(`Storage Upload Error: ${uploadErr.message}`);
+        }
+
+        const { data: pubData } = supabase.storage
+          .from('whatsapp-attachments')
+          .getPublicUrl(filePath);
+
+        attachmentUrl = String(pubData?.publicUrl || '').trim();
+        attachmentType = attachedFile.type.startsWith('image/') ? 'image' : 'document';
+        attachmentName = attachedFile.name;
+      }
+
       const res = await fetch('/api/send-whatsapp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           toPhone: targetPhone,
           messageText: textToSend,
+          attachmentUrl,
+          attachmentType,
+          attachmentName,
           metaPhoneId: String(clientSettings.metaPhoneId || '').trim(),
           clientEmail: String(loggedInEmail || '').trim().toLowerCase(),
         }),
@@ -418,10 +460,12 @@ export default function DashboardPage() {
 
       const data = await res.json();
       if (!res.ok || !data?.success) {
-        throw new Error(data?.error || 'मेसेज पाठवताना त्रुटी आली.');
+        throw new Error(data?.error || 'मेसेज किंवा अटॅचमेंट पाठवताना त्रुटी आली.');
       }
 
       setManualReplyInput('');
+      setAttachedFile(null);
+      if (attachmentInputRef.current) attachmentInputRef.current.value = '';
       await fetchSupabaseMessages();
     } catch (err: any) {
       alert(`❌ एरर: ${err?.message || 'WhatsApp मेसेज पाठवता आला नाही.'}`);
@@ -1233,7 +1277,6 @@ export default function DashboardPage() {
     alert('नवीन मेसेज टेम्पलेट यशस्वीरीत्या तयार झाले!');
   };
 
-  // Ad Launcher (Meta) व Live Lead Webhook Simulator स्टेट
   const [isMetaConnected, setIsMetaConnected] = useState(false);
   const [metaAdAccount] = useState('act_982347892347');
   const [adBudget, setAdBudget] = useState(500);
@@ -2266,7 +2309,6 @@ export default function DashboardPage() {
               </div>
             )}
 
-            {/* Ad Launcher (Meta) + Live Webhook URL + 1-Click Test Lead Sender */}
             {activeTab === 'meta_ads' && (
               <div className="space-y-6 text-xs">
                 <div className="bg-[#0d1424] border border-blue-500/30 rounded-3xl p-6 space-y-5 shadow-xl">
@@ -2312,7 +2354,6 @@ export default function DashboardPage() {
                   </div>
                 </div>
 
-                {/* Facebook & Instagram Lead Ads Live Webhook URL */}
                 <div className="bg-[#0d1424] border border-slate-800 rounded-3xl p-6 space-y-4 shadow-xl">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
@@ -2335,7 +2376,6 @@ export default function DashboardPage() {
                   </div>
                 </div>
 
-                {/* 1-Click Live Test Lead Simulator */}
                 <div className="bg-[#0d1424] border border-emerald-500/30 rounded-3xl p-6 space-y-4 shadow-xl">
                   <div>
                     <h4 className="font-black text-white text-sm">🧪 1-Click Live Test Lead Sender (Leads Directory & Pipeline मध्ये तपासा)</h4>
@@ -2446,7 +2486,6 @@ export default function DashboardPage() {
               </div>
             )}
 
-            {/* खरा AI Workflow Builder */}
             {activeTab === 'workflow' && (
               <div className="space-y-6 text-xs">
                 <div className="bg-[#0d1424] border border-blue-500/30 rounded-3xl p-6 space-y-6 shadow-2xl">
@@ -2631,7 +2670,7 @@ export default function DashboardPage() {
               </div>
             )}
 
-            {/* 2-Way WhatsApp Live Inbox: क्लिक करता येणारी नंबर यादी, संभाषण आणि थेट रिप्लाय बॉक्स */}
+            {/* 2-Way WhatsApp Live Inbox + JPG/PNG/PDF Attachment */}
             {activeTab === 'inbox' && (
               <div className="space-y-4 text-xs">
                 <div className="flex flex-wrap items-center justify-between bg-[#0d1424] border border-slate-800 p-4 rounded-2xl gap-3">
@@ -2714,7 +2753,7 @@ export default function DashboardPage() {
                             {selectedInboxPhone ? `💬 Chat with +91 ${selectedInboxPhone}` : 'सर्व मेसेजेस'}
                           </h4>
                           <p className="text-[10px] text-slate-400">
-                            ग्राहकाचा मेसेज, AI ऑटो-रिप्लाय आणि तुमचा थेट रिप्लाय
+                            ग्राहकाचा मेसेज, AI ऑटो-रिप्लाय, मॅन्युअल रिप्लाय आणि JPG/PNG/PDF अटॅचमेंट
                           </p>
                         </div>
                       </div>
@@ -2744,7 +2783,7 @@ export default function DashboardPage() {
                                       : 'bg-slate-800 text-slate-100'
                                   }`}
                                 >
-                                  <p className="whitespace-pre-wrap">{msg.text || ''}</p>
+                                  <p className="whitespace-pre-wrap break-words">{msg.text || ''}</p>
                                   {msg.created_at && (
                                     <span className="text-[9px] text-slate-400 block mt-1 font-mono">
                                       {new Date(msg.created_at).toLocaleString()}
@@ -2757,14 +2796,51 @@ export default function DashboardPage() {
                         )}
                       </div>
 
+                      {attachedFile && (
+                        <div className="mb-2 px-3 py-2 bg-[#080b12] border border-blue-500/40 rounded-xl flex items-center justify-between text-xs">
+                          <span className="text-blue-300 font-semibold truncate">
+                            📎 Selected File: {attachedFile.name} ({(attachedFile.size / 1024).toFixed(1)} KB)
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAttachedFile(null);
+                              if (attachmentInputRef.current) attachmentInputRef.current.value = '';
+                            }}
+                            className="text-rose-400 hover:text-rose-300 font-bold ml-2 cursor-pointer"
+                          >
+                            ✕ Remove
+                          </button>
+                        </div>
+                      )}
+
+                      <input
+                        type="file"
+                        ref={attachmentInputRef}
+                        accept="image/*,application/pdf"
+                        onChange={handleAttachmentFileChange}
+                        className="hidden"
+                      />
+
                       <form onSubmit={handleSendManualWhatsAppReply} className="flex gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => attachmentInputRef.current?.click()}
+                          disabled={!selectedInboxPhone || sendingManualReply}
+                          title="JPG / PNG / PDF अटॅच करा"
+                          className="px-3.5 py-3 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-blue-400 border border-slate-700 rounded-xl flex items-center justify-center cursor-pointer"
+                        >
+                          <Paperclip size={16} />
+                        </button>
                         <input
                           type="text"
                           value={manualReplyInput}
                           onChange={(e) => setManualReplyInput(e.target.value)}
                           placeholder={
                             selectedInboxPhone
-                              ? `${selectedInboxPhone} ला थेट WhatsApp रिप्लाय लिहा...`
+                              ? attachedFile
+                                ? `${attachedFile.name} सोबत कॅप्शन/मेसेज लिहा...`
+                                : `${selectedInboxPhone} ला थेट WhatsApp रिप्लाय लिहा...`
                               : 'आधी डावीकडून नंबर निवडा...'
                           }
                           disabled={!selectedInboxPhone || sendingManualReply}
@@ -2772,7 +2848,11 @@ export default function DashboardPage() {
                         />
                         <button
                           type="submit"
-                          disabled={!selectedInboxPhone || sendingManualReply || !manualReplyInput.trim()}
+                          disabled={
+                            !selectedInboxPhone ||
+                            sendingManualReply ||
+                            (!manualReplyInput.trim() && !attachedFile)
+                          }
                           className="px-5 py-3 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold rounded-xl flex items-center gap-1.5 cursor-pointer"
                         >
                           <Send size={14} />

@@ -6,12 +6,15 @@ export async function POST(request: NextRequest) {
     const body = await request.json();
     const toPhone = String(body?.toPhone || '').replace(/\D/g, '');
     const messageText = String(body?.messageText || '').trim();
+    const attachmentUrl = String(body?.attachmentUrl || '').trim();
+    const attachmentType = String(body?.attachmentType || '').trim().toLowerCase(); // 'image' | 'document'
+    const attachmentName = String(body?.attachmentName || 'document.pdf').trim();
     const metaPhoneId = String(body?.metaPhoneId || '').trim();
     const clientEmail = String(body?.clientEmail || '').trim().toLowerCase();
 
-    if (!toPhone || !messageText) {
+    if (!toPhone || (!messageText && !attachmentUrl)) {
       return NextResponse.json(
-        { error: 'ग्राहकाचा नंबर आणि मेसेज आवश्यक आहे.' },
+        { error: 'ग्राहकाचा नंबर आणि मेसेज किंवा अटॅचमेंट आवश्यक आहे.' },
         { status: 400 }
       );
     }
@@ -59,23 +62,91 @@ export async function POST(request: NextRequest) {
     }
 
     const formattedTo = toPhone.length === 10 ? `91${toPhone}` : toPhone;
+    const metaEndpoint = `https://graph.facebook.com/v21.0/${encodeURIComponent(activePhoneId)}/messages`;
 
-    const metaRes = await fetch(
-      `https://graph.facebook.com/v21.0/${encodeURIComponent(activePhoneId)}/messages`,
-      {
+    // १. जर Attachment (Image किंवा PDF) असेल तर आधी ती पाठवणे
+    if (attachmentUrl) {
+      const mediaPayload: any =
+        attachmentType === 'image'
+          ? {
+              messaging_product: 'whatsapp',
+              to: formattedTo,
+              type: 'image',
+              image: {
+                link: attachmentUrl,
+                ...(messageText ? { caption: messageText } : {}),
+              },
+            }
+          : {
+              messaging_product: 'whatsapp',
+              to: formattedTo,
+              type: 'document',
+              document: {
+                link: attachmentUrl,
+                filename: attachmentName || 'file.pdf',
+                ...(messageText ? { caption: messageText } : {}),
+              },
+            };
+
+      const mediaRes = await fetch(metaEndpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${accessToken}`,
         },
-        body: JSON.stringify({
-          messaging_product: 'whatsapp',
-          to: formattedTo,
-          type: 'text',
-          text: { body: messageText },
-        }),
+        body: JSON.stringify(mediaPayload),
+      });
+
+      const mediaData = await mediaRes.json().catch(() => ({}));
+      if (!mediaRes.ok) {
+        return NextResponse.json(
+          { error: mediaData?.error?.message || 'WhatsApp वर फाईल पाठवताना त्रुटी आली.' },
+          { status: 400 }
+        );
       }
-    );
+
+      const displayText = messageText
+        ? `${messageText}\n📎 Attachment: ${attachmentUrl}`
+        : `📎 Attachment (${attachmentName}): ${attachmentUrl}`;
+
+      const { error: insMediaErr } = await supabase.from('messages').insert([
+        {
+          sender: 'You (Manual Reply)',
+          customer_phone: formattedTo,
+          text: displayText,
+          meta_phone_id: activePhoneId,
+          direction: 'outgoing',
+          sender_type: 'human',
+        },
+      ] as any);
+
+      if (insMediaErr) {
+        await supabase.from('messages').insert([
+          {
+            sender: `You ➔ ${formattedTo}`,
+            text: displayText,
+            meta_phone_id: activePhoneId,
+          },
+        ] as any);
+      }
+
+      return NextResponse.json({ success: true, mediaData }, { status: 200 });
+    }
+
+    // २. साधा Text मेसेज पाठवणे
+    const metaRes = await fetch(metaEndpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({
+        messaging_product: 'whatsapp',
+        to: formattedTo,
+        type: 'text',
+        text: { body: messageText },
+      }),
+    });
 
     const metaData = await metaRes.json().catch(() => ({}));
     if (!metaRes.ok) {
