@@ -8,6 +8,19 @@ const getSupabase = () => {
   return createClient(url, key);
 };
 
+function isAuthorizedCronRequest(request: NextRequest): boolean {
+  const configuredSecret = String(process.env.CRON_SECRET || '').trim();
+  if (!configuredSecret) return true;
+
+  const authHeader = String(request.headers.get('authorization') || '').trim();
+  const bearerToken = authHeader.toLowerCase().startsWith('bearer ')
+    ? authHeader.slice(7).trim()
+    : '';
+  const querySecret = String(request.nextUrl.searchParams.get('secret') || '').trim();
+
+  return bearerToken === configuredSecret || querySecret === configuredSecret;
+}
+
 async function dispatchSingleScheduledItem(supabase: any, item: any) {
   const phoneId = String(item.meta_phone_id || '').trim();
   let cleanPhone = String(item.customer_phone || '').replace(/\D/g, '');
@@ -75,9 +88,13 @@ async function dispatchSingleScheduledItem(supabase: any, item: any) {
   return { ok: false, error: waData?.error?.message || 'Meta API error' };
 }
 
-// १. वेळ आलेले मेसेजेस पाठवणे (GET / Cron)
+// १. वेळ आलेले मेसेजेस सुरक्षित Cron द्वारे पाठवणे (GET)
 export async function GET(request: NextRequest) {
   try {
+    if (!isAuthorizedCronRequest(request)) {
+      return NextResponse.json({ success: false, error: 'Unauthorized cron token.' }, { status: 401 });
+    }
+
     const supabase = getSupabase();
     const nowIso = new Date().toISOString();
     const gapMinutes = Math.max(0, Number(request.nextUrl.searchParams.get('gapMinutes') || 0));
