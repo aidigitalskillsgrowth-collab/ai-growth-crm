@@ -29,7 +29,6 @@ async function sendWhatsAppReply(
   }
   console.log('Meta Send Message Success:', JSON.stringify(data));
 
-  // पाठवलेला AI / Workflow ऑटो-रिप्लाय Inbox मध्ये दिसण्यासाठी सेव्ह करणे
   if (supabase) {
     const { error: outErr } = await supabase.from('messages').insert([
       {
@@ -42,7 +41,6 @@ async function sendWhatsAppReply(
       },
     ] as any);
 
-    // जर customer_phone / direction कॉलम नसतील तर साध्या स्ट्रक्चरवर fallback
     if (outErr) {
       await supabase.from('messages').insert([
         {
@@ -263,6 +261,42 @@ export async function POST(request: NextRequest) {
             }
 
             await sendWhatsAppReply(phoneNumberId, accessToken, senderPhone, finalReply, supabase);
+
+            // ५. २ दिवसांचा (48 तासांचा) ऑटो फॉलो-अप शेड्यूल करणे
+            try {
+              const cleanTargetPhone = senderPhone.replace(/\D/g, '');
+              const twoDaysLaterIso = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString();
+
+              const { data: existingPending } = await supabase
+                .from('scheduled_followups')
+                .select('id')
+                .eq('meta_phone_id', phoneNumberId)
+                .eq('customer_phone', cleanTargetPhone)
+                .eq('campaign_type', 'followup_2_days')
+                .eq('status', 'pending')
+                .maybeSingle();
+
+              if (!existingPending?.id) {
+                await supabase.from('scheduled_followups').insert([
+                  {
+                    client_email: client?.client_email || '',
+                    meta_phone_id: phoneNumberId,
+                    customer_phone: cleanTargetPhone,
+                    customer_name: contactName || 'मित्र',
+                    campaign_type: 'followup_2_days',
+                    message_text: `नमस्कार ${
+                      contactName || 'मित्र'
+                    } जी! 🙏 दोन दिवसांपूर्वी आपण *${
+                      client?.businessName || 'AI Digital Skills Growth'
+                    }* शी संपर्क साधला होता. आपल्याला काही प्रश्न असतील किंवा पुढील माहिती हवी असेल तर नक्की रिप्लाय करा.`,
+                    send_at: twoDaysLaterIso,
+                    status: 'pending',
+                  },
+                ]);
+              }
+            } catch (schedErr) {
+              console.error('Scheduled followup insert skipped:', schedErr);
+            }
           }
         }
       }
