@@ -74,6 +74,101 @@ async function resolveIncomingMediaUrl(
   }
 }
 
+async function analyzeLeadIntentAndStage(
+  messageText: string,
+  hasImageMedia: boolean,
+  apiKey: string,
+  origin: string
+): Promise<{ status: string; sentiment: string; score: number }> {
+  const lower = String(messageText || '').toLowerCase();
+
+  // १. वेगवान नियम-आधारित तपासणी (Instant Intent Rules)
+  if (
+    hasImageMedia ||
+    lower.includes('paid') ||
+    lower.includes('screenshot') ||
+    lower.includes('payment kel') ||
+    lower.includes('पेमेंट केले') ||
+    lower.includes('पाठवले आहे') ||
+    lower.includes('transaction')
+  ) {
+    return { status: 'Won', sentiment: 'Converted • Score 98/100', score: 98 };
+  }
+
+  if (
+    lower.includes('not interested') ||
+    lower.includes('cancel') ||
+    lower.includes('stop') ||
+    lower.includes('नको')
+  ) {
+    return { status: 'Lost', sentiment: 'Not Interested • Score 15/100', score: 15 };
+  }
+
+  if (
+    lower.includes('join') ||
+    lower.includes('payment link') ||
+    lower.includes('upi') ||
+    lower.includes('enroll') ||
+    lower.includes('admission') ||
+    lower.includes('घ्यायचा आहे') ||
+    lower.includes('जॉईन')
+  ) {
+    return { status: 'Payment Sent', sentiment: 'Ready to Buy • Score 92/100', score: 92 };
+  }
+
+  // २. Gemini AI द्वारे सूक्ष्म इंटेंट व स्कोरिंग तपासणी
+  if (apiKey) {
+    try {
+      const classifierPrompt = `Analyze this customer WhatsApp message and return ONLY a single JSON object with keys "status" (one of "New Lead", "Contacted", "Payment Sent", "Won", "Lost") and "score" (number 1-100). No markdown, no extra text. Message: "${messageText}"`;
+      const res = await fetch(`${origin}/api/gemini-chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          apiKey,
+          message: classifierPrompt,
+          systemPrompt: 'You are a strict JSON classifier for CRM lead stages.',
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      const rawReply = String(data?.reply || '').trim();
+      const jsonMatch = rawReply.match(/\{[\s\S]*\}/);
+      if (jsonMatch) {
+        const parsed = JSON.parse(jsonMatch[0]);
+        const validStages = ['New Lead', 'Contacted', 'Payment Sent', 'Won', 'Lost'];
+        const detectedStatus = validStages.includes(parsed?.status) ? parsed.status : 'Contacted';
+        const detectedScore = Math.min(100, Math.max(10, Number(parsed?.score) || 75));
+        const label =
+          detectedScore >= 85
+            ? 'Hot Lead'
+            : detectedScore >= 60
+            ? 'Warm Lead'
+            : 'Cold Lead';
+        return {
+          status: detectedStatus,
+          sentiment: `${label} • Score ${detectedScore}/100`,
+          score: detectedScore,
+        };
+      }
+    } catch {
+      // Fallback below
+    }
+  }
+
+  if (
+    lower.includes('price') ||
+    lower.includes('fee') ||
+    lower.includes('details') ||
+    lower.includes('mahiti') ||
+    lower.includes('माहिती') ||
+    lower.includes('फी') ||
+    lower.includes('किंमत')
+  ) {
+    return { status: 'Contacted', sentiment: 'Hot Lead • Score 85/100', score: 85 };
+  }
+
+  return { status: 'Contacted', sentiment: 'Warm Lead • Score 70/100', score: 70 };
+}
+
 async function sendWhatsAppReply(
   phoneNumberId: string,
   accessToken: string,
@@ -100,7 +195,6 @@ async function sendWhatsAppReply(
     console.error('Meta Send Message Error:', JSON.stringify(data));
     return false;
   }
-  console.log('Meta Send Message Success:', JSON.stringify(data));
 
   if (supabase) {
     const { error: outErr } = await supabase.from('messages').insert([
@@ -119,17 +213,13 @@ async function sendWhatsAppReply(
         {
           sender: `AI Auto-Reply ➔ ${toPhone}`,
           text: replyText,
-          meta_phone_id: phoneIdSafe(phoneNumberId),
+          meta_phone_id: String(phoneNumberId || '').trim(),
         },
       ] as any);
     }
   }
 
   return true;
-}
-
-function phoneIdSafe(id: string) {
-  return String(id || '').trim();
 }
 
 export async function GET(request: NextRequest) {
@@ -166,6 +256,7 @@ export async function POST(request: NextRequest) {
       const captionText = String(
         message.image?.caption || message.document?.caption || ''
       ).trim();
+      const hasImageMedia = String(message?.type || '').toLowerCase() === 'image';
 
       const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
       const supabaseKey =
@@ -222,23 +313,14 @@ export async function POST(request: NextRequest) {
           ] as any);
         }
 
-        if (phoneNumberId && message.text?.body) {
+        if (phoneNumberId) {
           const isPlanExpired =
             client?.billing_cycle === 'expired' ||
             (client?.plan_expires_at && new Date(client.plan_expires_at).getTime() < Date.now());
 
           if (isPlanExpired) {
-            console.log('Skipping Auto-Reply: Client subscription expired for', phoneNumberId);
             return NextResponse.json({ success: true, expired: true }, { status: 200 });
           }
-
-          const allowedList = Array.isArray(client?.allowed_modules)
-            ? client.allowed_modules
-            : ['inbox', 'agents'];
-          const hasModuleAccess =
-            allowedList.includes('inbox') ||
-            allowedList.includes('agents') ||
-            allowedList.includes('workflow');
 
           let apiKey = String(client?.geminiApiKey || process.env.GEMINI_API_KEY || '').trim();
           if (!apiKey) {
@@ -250,9 +332,7 @@ export async function POST(request: NextRequest) {
             apiKey = String(adminRow?.geminiApiKey || '').trim();
           }
 
-          const systemPrompt = String(client?.systemPrompt || '').trim();
-          const autoReplyEnabled = client?.aiAutoReply !== false;
-
+          // AI Workflow नियम तपासणे
           const lowerMsg = messageText.toLowerCase();
           const { data: activeWorkflows } = await supabase
             .from('workflows')
@@ -275,21 +355,32 @@ export async function POST(request: NextRequest) {
             }
           }
 
-          if (matchedWorkflow) {
+          // AI Lead Scoring & Auto-Pipeline Movement (प्रत्येक इनकमिंग मेसेज/इमेजवर)
+          try {
+            const aiScoring = await analyzeLeadIntentAndStage(
+              messageText,
+              hasImageMedia,
+              apiKey,
+              request.nextUrl.origin
+            );
+
             const cleanPhone = senderPhone.replace(/^91/, '');
             const { data: existingLead } = await supabase
               .from('leads')
-              .select('id')
+              .select('id, status')
               .eq('meta_phone_id', phoneNumberId)
               .eq('phone', cleanPhone)
               .maybeSingle();
 
             if (existingLead?.id) {
+              const nextStatus =
+                existingLead.status === 'Won' ? 'Won' : aiScoring.status;
               await supabase
                 .from('leads')
                 .update({
-                  notes: `Latest WhatsApp (${matchedWorkflow.name}): ${messageText}`,
-                  status: 'Contacted',
+                  status: nextStatus,
+                  sentiment: aiScoring.sentiment,
+                  notes: `AI Auto-Moved (${nextStatus}): "${messageText.slice(0, 120)}"`,
                 })
                 .eq('id', existingLead.id);
             } else {
@@ -297,98 +388,114 @@ export async function POST(request: NextRequest) {
                 {
                   client_email: client?.client_email || '',
                   meta_phone_id: phoneNumberId,
-                  name: contactName || `WhatsApp User (${cleanPhone.slice(-4)})`,
+                  name: contactName || `WhatsApp Lead (${cleanPhone.slice(-4)})`,
                   phone: cleanPhone,
-                  service: matchedWorkflow.lead_service || 'WhatsApp Inquiry',
-                  deal_value: Number(matchedWorkflow.lead_value) || 2000,
-                  status: 'New Lead',
-                  source: `Workflow: ${matchedWorkflow.name}`,
-                  sentiment: 'Highly Interested',
-                  notes: `Auto-captured via WhatsApp: "${messageText}"`,
+                  service: matchedWorkflow?.lead_service || 'WhatsApp Inquiry',
+                  deal_value: Number(matchedWorkflow?.lead_value) || 2000,
+                  status: aiScoring.status,
+                  source: matchedWorkflow ? `Workflow: ${matchedWorkflow.name}` : 'WhatsApp AI Scoring',
+                  sentiment: aiScoring.sentiment,
+                  notes: `AI Auto-Scored (${aiScoring.score}/100): "${messageText.slice(0, 120)}"`,
                   pipeline_id: 'default_main',
                 },
               ]);
             }
+          } catch (scoreErr) {
+            console.error('AI Lead Scoring non-blocking error:', scoreErr);
           }
 
-          if (autoReplyEnabled && hasModuleAccess && accessToken) {
-            let finalReply = '';
+          // टेक्स्ट मेसेज असल्यास Auto-Reply पाठवणे
+          if (message.text?.body) {
+            const allowedList = Array.isArray(client?.allowed_modules)
+              ? client.allowed_modules
+              : ['inbox', 'agents'];
+            const hasModuleAccess =
+              allowedList.includes('inbox') ||
+              allowedList.includes('agents') ||
+              allowedList.includes('workflow');
 
-            if (
-              matchedWorkflow &&
-              matchedWorkflow.action_type === 'custom_reply' &&
-              matchedWorkflow.reply_template
-            ) {
-              finalReply = String(matchedWorkflow.reply_template)
-                .replace(/\{Name\}/gi, contactName || 'मित्र')
-                .replace(/\{Service\}/gi, matchedWorkflow.lead_service || 'आमची सेवा')
-                .replace(/\{Amount\}/gi, String(matchedWorkflow.lead_value || ''));
-            } else if (apiKey) {
-              try {
-                const origin = request.nextUrl.origin;
-                const workflowHint = matchedWorkflow
-                  ? `\n\n[Active Workflow Triggered: ${matchedWorkflow.name} | Service: ${matchedWorkflow.lead_service} | Price: ₹${matchedWorkflow.lead_value}. Answer accordingly and encourage booking.]`
-                  : '';
+            const systemPrompt = String(client?.systemPrompt || '').trim();
+            const autoReplyEnabled = client?.aiAutoReply !== false;
 
-                const chatRes = await fetch(`${origin}/api/gemini-chat`, {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({
-                    apiKey,
-                    message: messageText,
-                    systemPrompt: `${systemPrompt}${workflowHint}`,
-                  }),
-                });
-                const chatData = await chatRes.json().catch(() => ({}));
-                if (chatRes.ok && chatData?.reply) {
-                  finalReply = String(chatData.reply).trim();
+            if (autoReplyEnabled && hasModuleAccess && accessToken) {
+              let finalReply = '';
+
+              if (
+                matchedWorkflow &&
+                matchedWorkflow.action_type === 'custom_reply' &&
+                matchedWorkflow.reply_template
+              ) {
+                finalReply = String(matchedWorkflow.reply_template)
+                  .replace(/\{Name\}/gi, contactName || 'मित्र')
+                  .replace(/\{Service\}/gi, matchedWorkflow.lead_service || 'आमची सेवा')
+                  .replace(/\{Amount\}/gi, String(matchedWorkflow.lead_value || ''));
+              } else if (apiKey) {
+                try {
+                  const origin = request.nextUrl.origin;
+                  const workflowHint = matchedWorkflow
+                    ? `\n\n[Active Workflow Triggered: ${matchedWorkflow.name} | Service: ${matchedWorkflow.lead_service} | Price: ₹${matchedWorkflow.lead_value}. Answer accordingly and encourage booking.]`
+                    : '';
+
+                  const chatRes = await fetch(`${origin}/api/gemini-chat`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      apiKey,
+                      message: messageText,
+                      systemPrompt: `${systemPrompt}${workflowHint}`,
+                    }),
+                  });
+                  const chatData = await chatRes.json().catch(() => ({}));
+                  if (chatRes.ok && chatData?.reply) {
+                    finalReply = String(chatData.reply).trim();
+                  }
+                } catch (chatErr: any) {
+                  console.error('Internal /api/gemini-chat fetch failed:', chatErr?.message || chatErr);
                 }
-              } catch (chatErr: any) {
-                console.error('Internal /api/gemini-chat fetch failed:', chatErr?.message || chatErr);
               }
-            }
 
-            if (!finalReply) {
-              finalReply = `नमस्कार! 🙏 ${
-                client?.businessName || 'AI Growth CRM'
-              } कडून आपला मेसेज प्राप्त झाला आहे. आम्ही लवकरच आपल्याशी संपर्क साधतो.`;
-            }
-
-            await sendWhatsAppReply(phoneNumberId, accessToken, senderPhone, finalReply, supabase);
-
-            try {
-              const cleanTargetPhone = senderPhone.replace(/\D/g, '');
-              const twoDaysLaterIso = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString();
-
-              const { data: existingPending } = await supabase
-                .from('scheduled_followups')
-                .select('id')
-                .eq('meta_phone_id', phoneNumberId)
-                .eq('customer_phone', cleanTargetPhone)
-                .eq('campaign_type', 'followup_2_days')
-                .eq('status', 'pending')
-                .maybeSingle();
-
-              if (!existingPending?.id) {
-                await supabase.from('scheduled_followups').insert([
-                  {
-                    client_email: client?.client_email || '',
-                    meta_phone_id: phoneNumberId,
-                    customer_phone: cleanTargetPhone,
-                    customer_name: contactName || 'मित्र',
-                    campaign_type: 'followup_2_days',
-                    message_text: `नमस्कार ${
-                      contactName || 'मित्र'
-                    } जी! 🙏 दोन दिवसांपूर्वी आपण *${
-                      client?.businessName || 'AI Digital Skills Growth'
-                    }* शी संपर्क साधला होता. आपल्याला काही प्रश्न असतील किंवा पुढील माहिती/ऑफर हवी असेल तर नक्की रिप्लाय करा.`,
-                    send_at: twoDaysLaterIso,
-                    status: 'pending',
-                  },
-                ]);
+              if (!finalReply) {
+                finalReply = `नमस्कार! 🙏 ${
+                  client?.businessName || 'AI Growth CRM'
+                } कडून आपला मेसेज प्राप्त झाला आहे. आम्ही लवकरच आपल्याशी संपर्क साधतो.`;
               }
-            } catch (schedErr) {
-              console.error('Scheduled followup insert skipped:', schedErr);
+
+              await sendWhatsAppReply(phoneNumberId, accessToken, senderPhone, finalReply, supabase);
+
+              try {
+                const cleanTargetPhone = senderPhone.replace(/\D/g, '');
+                const twoDaysLaterIso = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString();
+
+                const { data: existingPending } = await supabase
+                  .from('scheduled_followups')
+                  .select('id')
+                  .eq('meta_phone_id', phoneNumberId)
+                  .eq('customer_phone', cleanTargetPhone)
+                  .eq('campaign_type', 'followup_2_days')
+                  .eq('status', 'pending')
+                  .maybeSingle();
+
+                if (!existingPending?.id) {
+                  await supabase.from('scheduled_followups').insert([
+                    {
+                      client_email: client?.client_email || '',
+                      meta_phone_id: phoneNumberId,
+                      customer_phone: cleanTargetPhone,
+                      customer_name: contactName || 'मित्र',
+                      campaign_type: 'followup_2_days',
+                      message_text: `नमस्कार ${
+                        contactName || 'मित्र'
+                      } जी! 🙏 दोन दिवसांपूर्वी आपण *${
+                        client?.businessName || 'AI Digital Skills Growth'
+                      }* शी संपर्क साधला होता. आपल्याला काही प्रश्न असतील किंवा पुढील माहिती/ऑफर हवी असेल तर नक्की रिप्लाय करा.`,
+                      send_at: twoDaysLaterIso,
+                      status: 'pending',
+                    },
+                  ]);
+                }
+              } catch (schedErr) {
+                console.error('Scheduled followup insert skipped:', schedErr);
+              }
             }
           }
         }
