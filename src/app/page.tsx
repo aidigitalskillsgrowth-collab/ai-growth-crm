@@ -691,25 +691,28 @@ export default function DashboardPage() {
           pipeline_id: row.pipeline_id || 'default_main',
         }));
 
-      let query = supabase
+      const orFilter = [
+        phoneId ? `meta_phone_id.eq.${phoneId}` : '',
+        email ? `client_email.ilike.${email}` : '',
+      ]
+        .filter(Boolean)
+        .join(',');
+
+      const { data, error } = await supabase
         .from('leads')
         .select('*')
+        .or(orFilter)
         .order('created_at', { ascending: false });
-
-      if (phoneId) {
-        query = query.eq('meta_phone_id', phoneId);
-      } else {
-        query = query.ilike('client_email', email);
-      }
-
-      const { data, error } = await query;
 
       if (!error && data && data.length > 0) {
         setLeads(mapRows(data));
         return;
       }
 
-      if (error) console.error('Leads fetch error:', error.message);
+      if (error) {
+        console.error('Leads fetch error:', error.message);
+        alert(`❌ लीड्स लोड करताना त्रुटी: ${error.message}`);
+      }
 
       const phoneKeys = Array.from(
         new Set(
@@ -735,10 +738,14 @@ export default function DashboardPage() {
           setLeads(mapRows(byPhone));
           return;
         }
-        if (phoneError) console.error('Leads phone + meta_phone_id fallback error:', phoneError.message);
+        if (phoneError) {
+          console.error('Leads phone + meta_phone_id fallback error:', phoneError.message);
+          alert(`❌ लीड्स लोड करताना त्रुटी: ${phoneError.message}`);
+        }
       }
     } catch (e) {
       console.error('Leads fetch error:', e);
+      alert(`❌ लीड्स लोड करताना त्रुटी: ${e instanceof Error ? e.message : 'Unknown error'}`);
     }
   };
 
@@ -1702,7 +1709,7 @@ export default function DashboardPage() {
         .from('leads')
         .update({ status: targetStage })
         .eq('id', leadId)
-        .select();
+        .select('id, status');
       if (!error && data && data.length > 0) {
         savedRow = data[0];
       } else {
@@ -1729,7 +1736,7 @@ export default function DashboardPage() {
           .update({ status: targetStage })
           .eq('phone', phone)
           .eq('meta_phone_id', phoneId)
-          .select();
+          .select('id, status');
         if (!error && data && data.length > 0) {
           savedRow = data[0];
           failure = '';
@@ -1740,7 +1747,9 @@ export default function DashboardPage() {
     }
 
     if (!savedRow) {
-      console.error('Pipeline drag sync error:', failure || 'phone + meta_phone_id fallback missed');
+      const message = failure || 'phone + meta_phone_id fallback missed';
+      console.error('Pipeline drag sync error:', message);
+      alert(`❌ लीड स्टेटस सेव्ह झाला नाही: ${message}`);
       if (previousStatus !== undefined) {
         setLeads((prev) => prev.map((l) => (l.id === leadId ? { ...l, status: previousStatus } : l)));
       }
@@ -1807,7 +1816,7 @@ export default function DashboardPage() {
         .from('leads')
         .update({ status: newStatus })
         .eq('id', id)
-        .select();
+        .select('id, status');
       if (!error && data && data.length > 0) {
         savedRow = data[0];
       } else {
@@ -1834,7 +1843,7 @@ export default function DashboardPage() {
           .update({ status: newStatus })
           .eq('phone', phone)
           .eq('meta_phone_id', phoneId)
-          .select();
+          .select('id, status');
         if (!error && data && data.length > 0) {
           savedRow = data[0];
           failure = '';
@@ -1845,7 +1854,9 @@ export default function DashboardPage() {
     }
 
     if (!savedRow) {
-      console.error('Status update error:', failure || 'phone + meta_phone_id fallback missed');
+      const message = failure || 'phone + meta_phone_id fallback missed';
+      console.error('Status update error:', message);
+      alert(`❌ लीड स्टेटस सेव्ह झाला नाही: ${message}`);
       if (previousStatus !== undefined) {
         setLeads((prev) => prev.map((l) => (l.id === id ? { ...l, status: previousStatus } : l)));
       }
