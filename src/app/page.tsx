@@ -375,8 +375,8 @@ export default function DashboardPage() {
     const cleanUrl = mediaUrl.split('?')[0].toLowerCase();
     const isImage = /\.(jpg|jpeg|png|webp|gif)$/i.test(cleanUrl);
     const captionOnly = raw
-      .replace(/📎\s*Media(?:\s*\([^)]*\))?:\s*/gi, '')
-      .replace(/📎\s*Attachment(?:\s*\([^)]*\))?:\s*/gi, '')
+      .replace(/📎\s*Media(?:\s*\([^)]+\))?:\s*/gi, '')
+      .replace(/📎\s*Attachment(?:\s*\([^)]+\))?:\s*/gi, '')
       .replace(mediaUrl, '')
       .trim();
 
@@ -676,6 +676,21 @@ export default function DashboardPage() {
       const email = String(loggedInEmail || '').trim().toLowerCase();
       if (!phoneId && !email) return;
 
+      const mapRows = (rows: any[]) =>
+        rows.map((row: any) => ({
+          id: String(row.id),
+          name: row.name || 'WhatsApp Lead',
+          phone: row.phone || '',
+          service: row.service || 'WhatsApp Inquiry',
+          deal_value: Number(row.deal_value) || 0,
+          status: row.status || 'New Lead',
+          source: row.source || 'WhatsApp Workflow',
+          sentiment: row.sentiment || 'Interested',
+          notes: row.notes || '',
+          created_at: row.created_at ? new Date(row.created_at).toLocaleString() : 'Live',
+          pipeline_id: row.pipeline_id || 'default_main',
+        }));
+
       let query = supabase
         .from('leads')
         .select('*')
@@ -690,21 +705,37 @@ export default function DashboardPage() {
       const { data, error } = await query;
 
       if (!error && data && data.length > 0) {
-        setLeads(
-          data.map((row: any) => ({
-            id: String(row.id),
-            name: row.name || 'WhatsApp Lead',
-            phone: row.phone || '',
-            service: row.service || 'WhatsApp Inquiry',
-            deal_value: Number(row.deal_value) || 0,
-            status: row.status || 'New Lead',
-            source: row.source || 'WhatsApp Workflow',
-            sentiment: row.sentiment || 'Interested',
-            notes: row.notes || '',
-            created_at: row.created_at ? new Date(row.created_at).toLocaleString() : 'Live',
-            pipeline_id: row.pipeline_id || 'default_main',
-          }))
-        );
+        setLeads(mapRows(data));
+        return;
+      }
+
+      if (error) console.error('Leads fetch error:', error.message);
+
+      const phoneKeys = Array.from(
+        new Set(
+          leads
+            .flatMap((l) => {
+              const digits = String(l.phone || '').replace(/\D/g, '');
+              const local = digits.replace(/^91/, '');
+              return [String(l.phone || '').trim(), digits, local, local ? `91${local}` : ''];
+            })
+            .filter((p) => String(p).replace(/\D/g, '').length >= 10)
+        )
+      );
+
+      if (phoneId && phoneKeys.length > 0) {
+        const { data: byPhone, error: phoneError } = await supabase
+          .from('leads')
+          .select('*')
+          .eq('meta_phone_id', phoneId)
+          .in('phone', phoneKeys)
+          .order('created_at', { ascending: false });
+
+        if (!phoneError && byPhone && byPhone.length > 0) {
+          setLeads(mapRows(byPhone));
+          return;
+        }
+        if (phoneError) console.error('Leads phone + meta_phone_id fallback error:', phoneError.message);
       }
     } catch (e) {
       console.error('Leads fetch error:', e);
@@ -1408,7 +1439,7 @@ export default function DashboardPage() {
   const [socialPostText, setSocialPostText] = useState('');
 
   const cleanAmt = (Number(amount) || 1).toFixed(2);
-  const upiIntent = `upi://pay?pa=${encodeURIComponent(clientSettings.upiId.trim())}&pn=${encodeURIComponent(clientSettings.businessName || 'Business')}&am=${cleanAmt}&cu=INR&tn=${encodeURIComponent(paymentDesc)}`;
+  const upiIntent = `upi://pay?pa=${clientSettings.upiId.trim()}&pn=${encodeURIComponent(clientSettings.businessName || 'Business')}&am=${cleanAmt}&cu=INR&tn=${encodeURIComponent(paymentDesc)}`;
   const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=260x260&data=${encodeURIComponent(upiIntent)}`;
   const livePayUrl = `https://ai-growth-crm-nine.vercel.app/pay?pa=${encodeURIComponent(clientSettings.upiId)}&pn=${encodeURIComponent(clientSettings.businessName || 'Business')}&am=${cleanAmt}&tn=${encodeURIComponent(paymentDesc)}`;
 
@@ -1652,23 +1683,76 @@ export default function DashboardPage() {
 
   const handleDragStart = (e: React.DragEvent, leadId: string) => { e.dataTransfer.setData('leadId', leadId); };
   const handleDragOver = (e: React.DragEvent) => { e.preventDefault(); };
-
-  // ✅ Supabase-persisted Pipeline Drag & Drop
   const handleDrop = async (e: React.DragEvent, targetStage: string) => {
     e.preventDefault();
     const leadId = e.dataTransfer.getData('leadId');
     if (!leadId) return;
 
-    setLeads(prev => prev.map(l => l.id === leadId ? { ...l, status: targetStage } : l));
+    const current = leads.find((l) => l.id === leadId);
+    const previousStatus = current?.status;
+    setLeads((prev) => prev.map((l) => (l.id === leadId ? { ...l, status: targetStage } : l)));
 
-    const { error } = await supabase
-      .from('leads')
-      .update({ status: targetStage })
-      .eq('id', leadId);
+    const phoneId = String(clientSettings.metaPhoneId || '').trim();
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(leadId);
+    let savedRow: any = null;
+    let failure = '';
 
-    if (error) {
-      console.error('Pipeline drag sync error:', error.message);
+    if (isUuid) {
+      const { data, error } = await supabase
+        .from('leads')
+        .update({ status: targetStage })
+        .eq('id', leadId)
+        .select();
+      if (!error && data && data.length > 0) {
+        savedRow = data[0];
+      } else {
+        failure = error?.message || 'UUID id ने लीड अपडेट झाली नाही.';
+      }
+    } else {
+      failure = 'Lead id UUID नाही.';
+    }
+
+    if (!savedRow && phoneId) {
+      const digits = String(current?.phone || '').replace(/\D/g, '');
+      const local = digits.replace(/^91/, '');
+      const phones = Array.from(
+        new Set(
+          [String(current?.phone || '').trim(), digits, local, local ? `91${local}` : ''].filter(
+            (p) => p.replace(/\D/g, '').length >= 10
+          )
+        )
+      );
+
+      for (const phone of phones) {
+        const { data, error } = await supabase
+          .from('leads')
+          .update({ status: targetStage })
+          .eq('phone', phone)
+          .eq('meta_phone_id', phoneId)
+          .select();
+        if (!error && data && data.length > 0) {
+          savedRow = data[0];
+          failure = '';
+          break;
+        }
+        if (error) failure = error.message;
+      }
+    }
+
+    if (!savedRow) {
+      console.error('Pipeline drag sync error:', failure || 'phone + meta_phone_id fallback missed');
+      if (previousStatus !== undefined) {
+        setLeads((prev) => prev.map((l) => (l.id === leadId ? { ...l, status: previousStatus } : l)));
+      }
       await fetchClientLeadsFromSupabase();
+      return;
+    }
+
+    const savedId = String(savedRow.id || leadId);
+    if (savedId !== leadId) {
+      setLeads((prev) =>
+        prev.map((l) => (l.id === leadId ? { ...l, id: savedId, status: savedRow.status || targetStage } : l))
+      );
     }
   };
 
@@ -1691,119 +1775,89 @@ export default function DashboardPage() {
     setIsLeadModalOpen(true);
   };
 
-  // ✅ Supabase-persisted Add & Edit Lead
-  const handleSaveLead = async (e: React.FormEvent) => {
+  const handleSaveLead = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!leadForm.name.trim() || !leadForm.phone.trim()) {
-      alert('कृपया नाव आणि मोबाईल नंबर टाका!');
-      return;
-    }
-
-    const phoneId = String(clientSettings.metaPhoneId || '').trim();
-    const emailNormalized = String(loggedInEmail || '').trim().toLowerCase();
-    const dealValueNum = Number(leadForm.deal_value) || 2000;
-
+    if (!leadForm.name.trim() || !leadForm.phone.trim()) { alert('कृपया नाव आणि मोबाईल नंबर टाका!'); return; }
     if (editingLead) {
-      const { error } = await supabase
-        .from('leads')
-        .update({
-          name: leadForm.name.trim(),
-          phone: leadForm.phone.trim(),
-          service: leadForm.service.trim() || 'Service',
-          deal_value: dealValueNum,
-          status: leadForm.status,
-          source: leadForm.source,
-          sentiment: leadForm.sentiment,
-          notes: leadForm.notes || '',
-        })
-        .eq('id', editingLead.id);
-
-      if (error) {
-        alert(`❌ लीड अपडेट करताना त्रुटी: ${error.message}`);
-        return;
-      }
-
-      setLeads(prev =>
-        prev.map(l =>
-          l.id === editingLead.id
-            ? { ...l, ...leadForm, deal_value: dealValueNum }
-            : l
-        )
-      );
-      alert('✅ लीड Supabase मध्ये अपडेट झाली!');
+      setLeads(prev => prev.map(l => l.id === editingLead.id ? { ...l, ...leadForm, deal_value: Number(leadForm.deal_value) } : l));
+      alert('लीड अपडेट झाली!');
     } else {
-      const { data: inserted, error } = await supabase
-        .from('leads')
-        .insert([
-          {
-            client_email: emailNormalized,
-            meta_phone_id: phoneId || null,
-            name: leadForm.name.trim(),
-            phone: leadForm.phone.trim(),
-            service: leadForm.service.trim() || 'Service',
-            deal_value: dealValueNum,
-            status: leadForm.status,
-            source: leadForm.source,
-            sentiment: leadForm.sentiment,
-            notes: leadForm.notes || '',
-            pipeline_id: selectedPipeline,
-          },
-        ])
-        .select('*')
-        .maybeSingle();
-
-      if (error) {
-        alert(`❌ लीड सेव्ह करताना त्रुटी: ${error.message}`);
-        return;
-      }
-
-      const newRow: Lead = {
-        id: inserted?.id ? String(inserted.id) : Date.now().toString(),
-        name: inserted?.name || leadForm.name.trim(),
-        phone: inserted?.phone || leadForm.phone.trim(),
-        service: inserted?.service || leadForm.service.trim() || 'Service',
-        deal_value: Number(inserted?.deal_value) || dealValueNum,
-        status: inserted?.status || leadForm.status,
-        source: inserted?.source || leadForm.source,
-        sentiment: inserted?.sentiment || leadForm.sentiment,
-        notes: inserted?.notes || leadForm.notes || '',
-        pipeline_id: inserted?.pipeline_id || selectedPipeline,
-        created_at: 'आत्ताच जोडले',
-      };
-
-      setLeads(prev => [newRow, ...prev]);
-      alert('✅ नवीन लीड Supabase मध्ये सेव्ह झाली!');
+      setLeads(prev => [{ id: Date.now().toString(), ...leadForm, deal_value: Number(leadForm.deal_value), pipeline_id: selectedPipeline, created_at: 'आत्ताच जोडले' }, ...prev]);
+      alert('नवीन लीड जोडली गेली!');
     }
-
     setIsLeadModalOpen(false);
   };
 
-  // ✅ Supabase-persisted Delete Lead
-  const handleDeleteLead = async (id: string, name: string) => {
-    if (!confirm(`नक्की '${name}' ही लीड हटवायची आहे का?`)) return;
+  const handleDeleteLead = (id: string, name: string) => {
+    if (confirm(`नक्की '${name}' ही लीड हटवायची आहे का?`)) { setLeads(prev => prev.filter(l => l.id !== id)); }
+  };
 
-    const { error } = await supabase.from('leads').delete().eq('id', id);
-    if (error) {
-      alert(`❌ लीड डिलीट करताना त्रुटी: ${error.message}`);
+  const handleStatusChange = async (id: string, newStatus: string) => {
+    const current = leads.find((l) => l.id === id);
+    const previousStatus = current?.status;
+    setLeads((prev) => prev.map((l) => (l.id === id ? { ...l, status: newStatus } : l)));
+
+    const phoneId = String(clientSettings.metaPhoneId || '').trim();
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
+    let savedRow: any = null;
+    let failure = '';
+
+    if (isUuid) {
+      const { data, error } = await supabase
+        .from('leads')
+        .update({ status: newStatus })
+        .eq('id', id)
+        .select();
+      if (!error && data && data.length > 0) {
+        savedRow = data[0];
+      } else {
+        failure = error?.message || 'UUID id ने लीड अपडेट झाली नाही.';
+      }
+    } else {
+      failure = 'Lead id UUID नाही.';
+    }
+
+    if (!savedRow && phoneId) {
+      const digits = String(current?.phone || '').replace(/\D/g, '');
+      const local = digits.replace(/^91/, '');
+      const phones = Array.from(
+        new Set(
+          [String(current?.phone || '').trim(), digits, local, local ? `91${local}` : ''].filter(
+            (p) => p.replace(/\D/g, '').length >= 10
+          )
+        )
+      );
+
+      for (const phone of phones) {
+        const { data, error } = await supabase
+          .from('leads')
+          .update({ status: newStatus })
+          .eq('phone', phone)
+          .eq('meta_phone_id', phoneId)
+          .select();
+        if (!error && data && data.length > 0) {
+          savedRow = data[0];
+          failure = '';
+          break;
+        }
+        if (error) failure = error.message;
+      }
+    }
+
+    if (!savedRow) {
+      console.error('Status update error:', failure || 'phone + meta_phone_id fallback missed');
+      if (previousStatus !== undefined) {
+        setLeads((prev) => prev.map((l) => (l.id === id ? { ...l, status: previousStatus } : l)));
+      }
+      await fetchClientLeadsFromSupabase();
       return;
     }
 
-    setLeads(prev => prev.filter(l => l.id !== id));
-    alert('🗑️ लीड कायमस्वरूपी डिलीट झाली!');
-  };
-
-  // ✅ Supabase-persisted Status Change
-  const handleStatusChange = async (id: string, newStatus: string) => {
-    setLeads(prev => prev.map(l => l.id === id ? { ...l, status: newStatus } : l));
-
-    const { error } = await supabase
-      .from('leads')
-      .update({ status: newStatus })
-      .eq('id', id);
-
-    if (error) {
-      console.error('Status update error:', error.message);
-      await fetchClientLeadsFromSupabase();
+    const savedId = String(savedRow.id || id);
+    if (savedId !== id) {
+      setLeads((prev) =>
+        prev.map((l) => (l.id === id ? { ...l, id: savedId, status: savedRow.status || newStatus } : l))
+      );
     }
   };
 
@@ -2123,7 +2177,7 @@ export default function DashboardPage() {
     const activePlanRates = planPricing[activePlanKey];
     const selectedAmount = activePlanRates[selectedRenewalCycle];
 
-    const renewalUpi = `upi://pay?pa=${encodeURIComponent(ADMIN_UPI_ID)}&pn=${encodeURIComponent('AI Growth CRM Renewal')}&am=${selectedAmount.toFixed(2)}&cu=INR&tn=${encodeURIComponent(`${activePlanMeta.shortName} - ${BILLING_CYCLE_LABELS[selectedRenewalCycle]} - ${loggedInEmail}`)}`;
+    const renewalUpi = `upi://pay?pa=${ADMIN_UPI_ID}&pn=${encodeURIComponent('AI Growth CRM Renewal')}&am=${selectedAmount.toFixed(2)}&cu=INR&tn=${encodeURIComponent(`${activePlanMeta.shortName} - ${BILLING_CYCLE_LABELS[selectedRenewalCycle]} - ${loggedInEmail}`)}`;
     const renewalQr = `https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=${encodeURIComponent(renewalUpi)}`;
     const renewalWaMsg = `नमस्कार रवी सर! 🙏 माझा AI Growth CRM चा प्लॅन संपला आहे.\n\n📧 Email: ${loggedInEmail}\n📦 Plan: ${activePlanMeta.label}\n⏳ Duration: ${BILLING_CYCLE_LABELS[selectedRenewalCycle]} (₹${selectedAmount})\n\nमी पेमेंट करून स्क्रीनशॉट पाठवत आहे, कृपया माझे खाते पुन्हा सुरू करा.`;
 
