@@ -1580,17 +1580,121 @@ export default function DashboardPage() {
   const [isSlotModalOpen, setIsSlotModalOpen] = useState(false);
   const [newSlot, setNewSlot] = useState({ clientName: '', phone: '', service: '', date: '2026-11-25', time: '10:00 AM' });
 
-  const handleBookSlot = (e: React.FormEvent) => {
+  const fetchClientAppointmentsFromSupabase = async () => {
+    try {
+      const phoneId = String(clientSettings.metaPhoneId || '').trim();
+      const email = String(loggedInEmail || '').trim().toLowerCase();
+      if (!phoneId && !email) return;
+
+      const orFilter = [
+        phoneId ? `meta_phone_id.eq.${phoneId}` : '',
+        email ? `client_email.ilike.${email}` : '',
+      ]
+        .filter(Boolean)
+        .join(',');
+
+      const { data, error } = await supabase
+        .from('appointments')
+        .select('*')
+        .or(orFilter)
+        .order('created_at', { ascending: false });
+
+      if (error) {
+        console.error('Appointments fetch error:', error.message);
+        return;
+      }
+
+      setAppointments(
+        (data || []).map((row: any) => {
+          const status: Appointment['status'] =
+            row.status === 'Pending' || row.status === 'Rescheduled' || row.status === 'Confirmed'
+              ? row.status
+              : 'Confirmed';
+          return {
+            id: String(row.id),
+            clientName: row.client_name || '',
+            phone: row.phone || '',
+            service: row.service || 'General Service',
+            date: row.appt_date || '',
+            time: row.appt_time || '',
+            status,
+          };
+        })
+      );
+    } catch (e) {
+      console.error('Appointments fetch error:', e);
+    }
+  };
+
+  useEffect(() => {
+    if (!isLoggedIn || isSubscriptionExpired) return;
+    fetchClientAppointmentsFromSupabase();
+  }, [isLoggedIn, isSubscriptionExpired, clientSettings.metaPhoneId, loggedInEmail]);
+
+  useEffect(() => {
+    if (activeTab === 'calendar' && isLoggedIn && !isSubscriptionExpired) {
+      fetchClientAppointmentsFromSupabase();
+    }
+  }, [activeTab, isLoggedIn, isSubscriptionExpired, clientSettings.metaPhoneId, loggedInEmail]);
+
+  const handleBookSlot = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newSlot.clientName.trim() || !newSlot.phone.trim()) { alert('कृपया नाव आणि मोबाईल नंबर टाका!'); return; }
-    setAppointments(prev => [{ id: Date.now().toString(), clientName: newSlot.clientName, phone: newSlot.phone, service: newSlot.service || 'General Service', date: newSlot.date, time: newSlot.time, status: 'Confirmed' }, ...prev]);
+
+    const phoneId = String(clientSettings.metaPhoneId || '').trim();
+    const email = String(loggedInEmail || '').trim().toLowerCase();
+    const { data, error } = await supabase
+      .from('appointments')
+      .insert([
+        {
+          client_email: email || null,
+          meta_phone_id: phoneId || null,
+          client_name: newSlot.clientName.trim(),
+          phone: newSlot.phone.trim(),
+          service: newSlot.service.trim() || 'General Service',
+          appt_date: newSlot.date,
+          appt_time: newSlot.time,
+          status: 'Confirmed',
+        },
+      ])
+      .select('*')
+      .maybeSingle();
+
+    if (error) {
+      alert(`❌ अपॉइंटमेंट सेव्ह करताना त्रुटी: ${error.message}`);
+      return;
+    }
+
+    const status: Appointment['status'] =
+      data?.status === 'Pending' || data?.status === 'Rescheduled' || data?.status === 'Confirmed'
+        ? data.status
+        : 'Confirmed';
+
+    setAppointments(prev => [
+      {
+        id: data?.id ? String(data.id) : Date.now().toString(),
+        clientName: data?.client_name || newSlot.clientName.trim(),
+        phone: data?.phone || newSlot.phone.trim(),
+        service: data?.service || newSlot.service.trim() || 'General Service',
+        date: data?.appt_date || newSlot.date,
+        time: data?.appt_time || newSlot.time,
+        status,
+      },
+      ...prev,
+    ]);
     setIsSlotModalOpen(false);
     setNewSlot({ clientName: '', phone: '', service: '', date: '2026-11-25', time: '10:00 AM' });
     alert('नवीन अपॉइंटमेंट स्लॉट यशस्वीरीत्या बुक झाला!');
   };
 
-  const handleCancelAppointment = (id: string, name: string) => {
-    if (confirm(`तुम्हाला नक्की '${name}' ची अपॉइंटमेंट रद्द करायची आहे का?`)) { setAppointments(prev => prev.filter(a => a.id !== id)); }
+  const handleCancelAppointment = async (id: string, name: string) => {
+    if (!confirm(`तुम्हाला नक्की '${name}' ची अपॉइंटमेंट रद्द करायची आहे का?`)) return;
+    const { error } = await supabase.from('appointments').delete().eq('id', id);
+    if (error) {
+      alert(`❌ अपॉइंटमेंट रद्द करताना त्रुटी: ${error.message}`);
+      return;
+    }
+    setAppointments(prev => prev.filter(a => a.id !== id));
   };
 
   const [botConfig, setBotConfig] = useState({
