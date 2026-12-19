@@ -1578,7 +1578,7 @@ export default function DashboardPage() {
 
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [isSlotModalOpen, setIsSlotModalOpen] = useState(false);
-  const [newSlot, setNewSlot] = useState({ clientName: '', phone: '', service: '', date: '2026-11-25', time: '10:00 AM' });
+  const [newSlot, setNewSlot] = useState({ clientName: '', phone: '', service: '', date: new Date().toISOString().split('T')[0], time: '10:00 AM' });
 
   const fetchClientAppointmentsFromSupabase = async () => {
     try {
@@ -1641,6 +1641,14 @@ export default function DashboardPage() {
     e.preventDefault();
     if (!newSlot.clientName.trim() || !newSlot.phone.trim()) { alert('कृपया नाव आणि मोबाईल नंबर टाका!'); return; }
 
+    const slotTaken = appointments.some(
+      (a) => a.date === newSlot.date && a.time === newSlot.time && a.status === 'Confirmed'
+    );
+    if (slotTaken) {
+      alert('⚠️ हा स्लॉट आधीच बुक झाला आहे, कृपया दुसरी वेळ निवडा!');
+      return;
+    }
+
     const phoneId = String(clientSettings.metaPhoneId || '').trim();
     const email = String(loggedInEmail || '').trim().toLowerCase();
     const { data, error } = await supabase
@@ -1683,7 +1691,7 @@ export default function DashboardPage() {
       ...prev,
     ]);
     setIsSlotModalOpen(false);
-    setNewSlot({ clientName: '', phone: '', service: '', date: '2026-11-25', time: '10:00 AM' });
+    setNewSlot({ clientName: '', phone: '', service: '', date: new Date().toISOString().split('T')[0], time: '10:00 AM' });
     alert('नवीन अपॉइंटमेंट स्लॉट यशस्वीरीत्या बुक झाला!');
   };
 
@@ -4097,8 +4105,35 @@ export default function DashboardPage() {
             <div className="bg-[#0d1424] border border-slate-700 rounded-3xl p-6 w-full max-w-md space-y-4 shadow-2xl text-xs">
               <h3 className="font-black text-base text-white">Book Appointment</h3>
               <form onSubmit={handleBookSlot} className="space-y-3.5">
-                <input type="text" required value={newSlot.clientName} onChange={(e) => setNewSlot({ ...newSlot, clientName: e.target.value })} placeholder="नाव" className="w-full bg-[#080b12] border border-slate-700 rounded-xl p-2.5 text-white outline-none" />
-                <input type="text" required value={newSlot.phone} onChange={(e) => setNewSlot({ ...newSlot, phone: e.target.value })} placeholder="मोबाईल" className="w-full bg-[#080b12] border border-slate-700 rounded-xl p-2.5 text-white outline-none font-mono" />
+                <label className="block space-y-1">
+                  <span className="text-slate-400 font-semibold">Client Name</span>
+                  <input type="text" required value={newSlot.clientName} onChange={(e) => setNewSlot({ ...newSlot, clientName: e.target.value })} placeholder="Client Name" className="w-full bg-[#080b12] border border-slate-700 rounded-xl p-2.5 text-white outline-none" />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-slate-400 font-semibold">WhatsApp Phone</span>
+                  <input type="text" required value={newSlot.phone} onChange={(e) => setNewSlot({ ...newSlot, phone: e.target.value })} placeholder="WhatsApp Phone" className="w-full bg-[#080b12] border border-slate-700 rounded-xl p-2.5 text-white outline-none font-mono" />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-slate-400 font-semibold">Service / Consultation Purpose</span>
+                  <input type="text" value={newSlot.service} onChange={(e) => setNewSlot({ ...newSlot, service: e.target.value })} placeholder="Service / Consultation Purpose" className="w-full bg-[#080b12] border border-slate-700 rounded-xl p-2.5 text-white outline-none" />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-slate-400 font-semibold">Date</span>
+                  <input type="date" required min={new Date().toISOString().split('T')[0]} value={newSlot.date} onChange={(e) => setNewSlot({ ...newSlot, date: e.target.value })} className="w-full bg-[#080b12] border border-slate-700 rounded-xl p-2.5 text-white outline-none" />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-slate-400 font-semibold">Time Slot</span>
+                  <select value={newSlot.time} onChange={(e) => setNewSlot({ ...newSlot, time: e.target.value })} className="w-full bg-[#080b12] border border-slate-700 rounded-xl p-2.5 text-white outline-none">
+                    {['09:00 AM', '10:00 AM', '11:00 AM', '12:00 PM', '01:00 PM', '02:00 PM', '03:00 PM', '04:00 PM', '05:00 PM', '06:00 PM', '07:00 PM', '08:00 PM'].map((slot) => {
+                      const booked = appointments.some((a) => a.date === newSlot.date && a.time === slot);
+                      return (
+                        <option key={slot} value={slot} disabled={booked}>
+                          {slot}{booked ? ' (Slot Unavailable / Booked)' : ''}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </label>
                 <button type="submit" className="w-full py-2.5 bg-blue-600 text-white font-bold rounded-xl cursor-pointer">बुक करा</button>
               </form>
             </div>
