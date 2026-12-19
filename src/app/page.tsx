@@ -14,7 +14,6 @@ import {
   Sliders, MessageCircle, BarChart3, ChevronRight, Pause, Lock, CheckCircle, LogOut, KeyRound, Mail, User, Home, Save, Globe,
   BarChart, PieChart, Users2, SendHorizonal, CalendarDays, Bell, CheckCheck, Paperclip
 } from 'lucide-react';
-import { fetchTransactionsFromSupabase, saveTransactionToSupabase } from '@/lib/transactionsSync';
 const supabaseUrl = 'https://yvaqrcdqehybzlnpwaeb.supabase.co';
 const supabaseAnonKey = 'sb_publishable_wOlqq3_YGhJm7twd-FJxrQ_ymV4wZKd';
 const supabase = createClient(supabaseUrl, supabaseAnonKey);
