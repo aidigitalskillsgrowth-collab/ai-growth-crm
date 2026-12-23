@@ -1,5 +1,5 @@
 ﻿'use client';
-
+import FinanceDbSync from '@/components/FinanceDbSync';
 import React, { useState, useRef, useEffect } from 'react';
 import { createClient } from '@supabase/supabase-js';
 import {
@@ -3628,7 +3628,13 @@ export default function DashboardPage() {
                 </div>
               </div>
             )}
-
+<FinanceDbSync
+  active={activeTab === 'finance' || activeTab === 'payments' || activeTab === 'revenue'}
+  supabase={supabase}
+  metaPhoneId={clientSettings?.metaPhoneId}
+  loggedInEmail={loggedInEmail}
+  onLoaded={setTransactions}
+/>
             {activeTab === 'social' && (
               <div className="space-y-6 text-xs">
                 <div className="bg-[#0d1424] border border-slate-800 rounded-3xl p-5 lg:p-6 space-y-4 shadow-xl">
