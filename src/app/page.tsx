@@ -554,14 +554,14 @@ export default function DashboardPage() {
       const data = await res.json();
       if (Array.isArray(data?.rows)) {
         setScheduledQueue(data.rows);
-      } else {
-        const { data: rows } = await supabase
-          .from('scheduled_followups')
-          .select('*')
-          .order('send_at', { ascending: false })
-          .limit(50);
-        setScheduledQueue(rows || []);
+        return;
       }
+      const { data: rows } = await supabase
+        .from('scheduled_followups')
+        .select('*')
+        .order('send_at', { ascending: false })
+        .limit(50);
+      setScheduledQueue(rows || []);
     } catch (err) {
       console.error('fetchScheduledQueue error:', err);
     } finally {
