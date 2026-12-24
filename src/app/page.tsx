@@ -1,5 +1,4 @@
-'use client';
-
+﻿'use client';
 import FinanceDbSync from '@/components/FinanceDbSync';
 import React, { useState, useRef, useEffect } from 'react';
 import { createClient } from '@supabase/supabase-js';
@@ -550,25 +549,80 @@ export default function DashboardPage() {
   const fetchScheduledQueue = async () => {
     setQueueLoading(true);
     try {
-      const res = await fetch('/api/scheduled-followups', { cache: 'no-store' });
-      const data = await res.json();
-      if (Array.isArray(data?.rows)) {
-        setScheduledQueue(data.rows);
-        return;
-      }
-      const { data: rows } = await supabase
+      const phoneId = String(clientSettings.metaPhoneId || '').trim();
+      const email = String(loggedInEmail || '').trim().toLowerCase();
+      let query = supabase
         .from('scheduled_followups')
         .select('*')
         .order('send_at', { ascending: false })
         .limit(50);
-      setScheduledQueue(rows || []);
-    } catch (err) {
-      console.error('fetchScheduledQueue error:', err);
+
+      if (phoneId) {
+        query = query.eq('meta_phone_id', phoneId);
+      } else if (email) {
+        query = query.ilike('client_email', email);
+      }
+
+      const { data, error } = await query;
+      if (!error && data) {
+        setScheduledQueue(data);
+      }
+    } catch (e) {
+      console.error('Scheduled queue fetch error:', e);
     } finally {
       setQueueLoading(false);
     }
   };
-const handleSendScheduledNow = async (itemId: string) => {
+
+  const handleScheduleManualMessage = async () => {
+    const phoneId = String(clientSettings.metaPhoneId || '').trim();
+    if (!phoneId) {
+      alert('⚠️ आधी Settings मध्ये Meta Phone Number ID सेव्ह करा!');
+      return;
+    }
+    if (!schedMessage.trim()) {
+      alert('कृपया पाठवायचा मेसेज टाका!');
+      return;
+    }
+
+    setSchedulingMsg(true);
+    try {
+      const res = await fetch('/api/cron/followups', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: schedMode,
+          metaPhoneId: phoneId,
+          clientEmail: loggedInEmail.toLowerCase(),
+          phone: schedPhone.trim(),
+          delayDays: Number(schedDelayDays || 0),
+          delayHours: 0,
+          webinarTimeIso: schedWebinarTime ? new Date(schedWebinarTime).toISOString() : '',
+          minutesBefore: Number(schedMinsBefore || 30),
+          messageText: schedMessage.trim(),
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.error || 'शेड्यूल होऊ शकले नाही.');
+      }
+
+      setSchedMessage('');
+      await fetchScheduledQueue();
+      alert(
+        `✅ ${data.scheduledCount} नंबरसाठी मेसेज शेड्यूल झाला! वेळेवर पाठवला जाईल: ${new Date(
+          data.sendAt
+        ).toLocaleString()}`
+      );
+    } catch (err: any) {
+      alert(`❌ त्रुटी: ${err?.message || 'शेड्यूल करताना अडचण आली.'}`);
+    } finally {
+      setSchedulingMsg(false);
+    }
+  };
+
+  const handleSendScheduledNow = async (itemId: string) => {
     setSendingNowId(itemId);
     try {
       const res = await fetch('/api/cron/followups', {
@@ -3272,11 +3326,7 @@ const handleSendScheduledNow = async (itemId: string) => {
                 </div>
               </div>
             )}
-<FollowupsQueueSync
-  active={activeTab === 'workflow'}
-  supabase={supabase}
-  onLoaded={setScheduledFollowups}
-/>
+
             {/* 2-Way WhatsApp Live Inbox + Incoming Media Preview + Quick Replies */}
             {activeTab === 'inbox' && (
               <div className="space-y-4 text-xs">
