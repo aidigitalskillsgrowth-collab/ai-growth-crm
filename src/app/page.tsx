@@ -1,4 +1,5 @@
 ﻿'use client';
+
 import FinanceDbSync from '@/components/FinanceDbSync';
 import React, { useState, useRef, useEffect } from 'react';
 import { createClient } from '@supabase/supabase-js';
@@ -3326,7 +3327,11 @@ export default function DashboardPage() {
                 </div>
               </div>
             )}
-
+<FollowupsQueueSync
+  active={activeTab === 'workflow'}
+  supabase={supabase}
+  onLoaded={setScheduledFollowups}
+/>
             {/* 2-Way WhatsApp Live Inbox + Incoming Media Preview + Quick Replies */}
             {activeTab === 'inbox' && (
               <div className="space-y-4 text-xs">
