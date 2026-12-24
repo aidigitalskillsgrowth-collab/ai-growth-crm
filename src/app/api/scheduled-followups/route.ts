@@ -7,17 +7,14 @@ export async function GET() {
   if (!url || !key) {
     return NextResponse.json({ rows: [], error: 'Missing Supabase env' }, { status: 500 });
   }
-
   const supabase = createClient(url, key);
   const { data, error } = await supabase
     .from('scheduled_followups')
     .select('*')
-    .order('created_at', { ascending: false })
+    .order('send_at', { ascending: false })
     .limit(50);
-
   if (error) {
     return NextResponse.json({ rows: [], error: error.message }, { status: 500 });
   }
-
   return NextResponse.json({ rows: data ?? [] });
 }
