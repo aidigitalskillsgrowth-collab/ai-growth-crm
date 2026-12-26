@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { createClient } from '@supabase/supabase-js';
+import { saveTransactionToSupabase } from '@/lib/transactionsSync';
 
 export const dynamic = 'force-dynamic';
 

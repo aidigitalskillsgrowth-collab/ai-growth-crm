@@ -350,6 +350,28 @@ export async function POST(request: NextRequest) {
 
               if (keywords.includes('*') || keywords.some((kw) => lowerMsg.includes(kw))) {
                 matchedWorkflow = wf;
+            const delayMins = Number(wf.followup_delay_minutes || 0);
+            const wfFollowupMsg = String(wf.followup_message || wf.reply_template || '').trim();
+            const wfPhone = String(senderPhone || '').replace(/\D/g, '').replace(/^91/, '').slice(-10);
+            if (delayMins > 0 && wfFollowupMsg && wfPhone) {
+              const { data: existingPending } = await supabase
+                .from('scheduled_followups')
+                .select('id')
+                .eq('meta_phone_id', phoneNumberId)
+                .eq('customer_phone', wfPhone)
+                .eq('status', 'pending')
+                .limit(1);
+              if (!existingPending || existingPending.length === 0) {
+                await supabase.from('scheduled_followups').insert([{
+                  meta_phone_id: phoneNumberId,
+                  customer_phone: wfPhone,
+                  message: wfFollowupMsg,
+                  campaign_type: 'workflow_followup',
+                  status: 'pending',
+                  send_at: new Date(Date.now() + delayMins * 60000).toISOString(),
+                }]);
+              }
+            }
                 break;
               }
             }

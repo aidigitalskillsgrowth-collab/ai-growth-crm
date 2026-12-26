@@ -220,6 +220,7 @@ export default function DashboardPage() {
   const [authLoading, setAuthLoading] = useState<boolean>(false);
   const [authError, setAuthError] = useState<string>('');
 
+  const [financeRefreshKey, setFinanceRefreshKey] = useState(0);
   const [activeTab, setActiveTab] = useState<string>('dashboard');
   const [deviceView, setDeviceView] = useState<'Desktop' | 'Mobile'>('Desktop');
   const [searchTerm, setSearchTerm] = useState<string>('');
@@ -767,6 +768,8 @@ const handleSendScheduledNow = async (itemId: string) => {
           reply_template: newWfForm.reply_template.trim(),
           lead_service: newWfForm.lead_service.trim() || 'WhatsApp Inquiry',
           lead_value: Number(newWfForm.lead_value) || 2000,
+          followup_delay_minutes: Number((newWfForm as any).followup_delay_minutes) || 0,
+          followup_message: String((newWfForm as any).followup_message || '').trim() || null,
           is_active: true,
         },
       ]);

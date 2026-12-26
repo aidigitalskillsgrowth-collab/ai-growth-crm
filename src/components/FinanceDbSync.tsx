@@ -9,6 +9,7 @@ type Props = {
   metaPhoneId?: string;
   loggedInEmail?: string;
   onLoaded: (rows: any[]) => void;
+  refreshKey?: number;
 };
 
 export default function FinanceDbSync({
@@ -17,6 +18,7 @@ export default function FinanceDbSync({
   metaPhoneId,
   loggedInEmail,
   onLoaded,
+  refreshKey = 0,
 }: Props) {
   useEffect(() => {
     if (!active) return;
@@ -27,7 +29,7 @@ export default function FinanceDbSync({
     fetchTransactionsFromSupabase(supabase, phoneId, email).then((rows) => {
       if (Array.isArray(rows)) onLoaded(rows);
     });
-  }, [active, supabase, metaPhoneId, loggedInEmail, onLoaded]);
+  }, [active, supabase, metaPhoneId, loggedInEmail, onLoaded, refreshKey]);
 
   return null;
 }
