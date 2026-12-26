@@ -546,6 +546,43 @@ export default function DashboardPage() {
     }
   };
 
+  const handleScheduleManualMessage = async () => {
+    const msg = String(schedMessage || "").trim();
+    if (!msg) { alert("Message required"); return; }
+    setSchedulingMsg(true);
+    try {
+      let sendAtIso = new Date().toISOString();
+      let campaignType = "manual_followup";
+      if (schedMode === "webinar") {
+        campaignType = "webinar_reminder";
+        const b = schedWebinarTime ? new Date(schedWebinarTime).getTime() : Date.now();
+        sendAtIso = new Date((Number.isNaN(b) ? Date.now() : b) - Number(schedMinsBefore || 0) * 60000).toISOString();
+      } else {
+        sendAtIso = new Date(Date.now() + Number(schedDelayDays || 0) * 86400000).toISOString();
+      }
+      const res = await fetch("/api/scheduled-followups", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          phone: String(schedPhone || "").trim(),
+          message_text: msg,
+          campaign_type: campaignType,
+          send_at: sendAtIso,
+          meta_phone_id: String(clientSettings && clientSettings.metaPhoneId ? clientSettings.metaPhoneId : "").trim() || null,
+          client_email: String(loggedInEmail || "").trim().toLowerCase() || null
+        })
+      });
+      const data = await res.json();
+      if (!res.ok || !data || !data.success) throw new Error((data && data.error) || "Schedule failed");
+      await fetchScheduledQueue();
+      alert("Scheduled: " + (data.scheduledCount || 1));
+    } catch (err) {
+      alert("Error: " + ((err && err.message) || "Schedule failed"));
+    } finally {
+      setSchedulingMsg(false);
+    }
+  };
+
   const fetchScheduledQueue = async () => {
     setQueueLoading(true);
     try {
