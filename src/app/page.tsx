@@ -221,6 +221,8 @@ export default function DashboardPage() {
   const [authError, setAuthError] = useState<string>('');
 
   const [financeRefreshKey, setFinanceRefreshKey] = useState(0);
+  const [isFinanceSyncing, setIsFinanceSyncing] = useState(false);
+  const [lastFinanceSyncedAt, setLastFinanceSyncedAt] = useState<string>('');
   const [activeTab, setActiveTab] = useState<string>('dashboard');
   const [deviceView, setDeviceView] = useState<'Desktop' | 'Mobile'>('Desktop');
   const [searchTerm, setSearchTerm] = useState<string>('');
@@ -3623,7 +3625,7 @@ const handleSendScheduledNow = async (itemId: string) => {
                 <div className="bg-[#0d1424] border border-slate-800 rounded-3xl p-5 lg:p-6 space-y-5 shadow-xl">
                   <div className="flex justify-between items-center border-b border-slate-800 pb-3">
                     <h3 className="font-bold text-white text-sm">AI FINANCE & REVENUE ANALYTICS (MRR & Payouts - {clientSettings.ownerName || loggedInEmail})</h3>
-                    <div className="flex items-center gap-3"><span className="text-emerald-400 font-bold">Total: ₹{transactions.reduce((s, t) => s + t.amount, 0).toLocaleString('en-IN')}</span><button type="button" onClick={() => setFinanceRefreshKey((k) => k + 1)} className="px-3 py-1 rounded-lg bg-blue-600/20 border border-blue-500/40 text-blue-300 text-[11px] font-semibold cursor-pointer">Sync Now</button></div>
+                    <div className="flex items-center gap-3"><span className="text-emerald-400 font-bold">Total: ₹{transactions.reduce((s, t) => s + t.amount, 0).toLocaleString('en-IN')}</span><button type="button" disabled={isFinanceSyncing} onClick={() => { setIsFinanceSyncing(true); setFinanceRefreshKey((k) => k + 1); }} className="px-3 py-1 rounded-lg bg-blue-600/20 border border-blue-500/40 text-blue-300 text-[11px] font-semibold cursor-pointer disabled:opacity-50">{isFinanceSyncing ? 'Syncing...' : 'Sync Now'}</button>{lastFinanceSyncedAt && <span className="text-[10px] text-slate-400">Synced {lastFinanceSyncedAt}</span>}</div>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-1">
                     <div className="bg-[#080b12] border border-slate-800 p-4 rounded-2xl space-y-1"><span className="text-slate-400 text-[11px]">MRR</span><p className="text-2xl font-black text-emerald-400">₹{transactions.reduce((s, t) => s + t.amount, 0).toLocaleString('en-IN')}</p></div>
@@ -3640,6 +3642,7 @@ const handleSendScheduledNow = async (itemId: string) => {
   loggedInEmail={loggedInEmail}
   onLoaded={setTransactions}
   refreshKey={financeRefreshKey}
+  onSyncComplete={() => { setIsFinanceSyncing(false); setLastFinanceSyncedAt(new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })); }}
 />
             {activeTab === 'social' && (
               <div className="space-y-6 text-xs">
