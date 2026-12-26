@@ -2,7 +2,7 @@
   "crons": [
     {
       "path": "/api/cron/followups",
-      "schedule": "* * * * *"
+      "schedule": "0 9 * * *"
     }
   ]
 }

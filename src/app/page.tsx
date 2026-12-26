@@ -578,7 +578,7 @@ export default function DashboardPage() {
       await fetchScheduledQueue();
       alert("Scheduled: " + (data.scheduledCount || 1));
     } catch (err) {
-      alert("Error: " + ((err && err.message) || "Schedule failed"));
+      alert("Error: " + (String((err as any)?.message || err || "Schedule failed")));
     } finally {
       setSchedulingMsg(false);
     }
