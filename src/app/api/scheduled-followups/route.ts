@@ -63,6 +63,31 @@ export async function POST(req: NextRequest) {
       .filter((t) => t.phone.length >= 10);
   }
 
+  if (targets.length === 0 && !manualPhone) {
+    const { data: allLeads } = await supabase.from("leads").select("*").limit(1000);
+    targets = (allLeads || [])
+      .map((l) => ({
+        phone: String(l?.phone || l?.customer_phone || l?.mobile || l?.whatsapp || l?.contact || "").replace(/\D/g, ""),
+        name: l?.name || l?.customer_name || null,
+      }))
+      .filter((t) => t.phone.length >= 10);
+  }
+
+  if (targets.length === 0 && !manualPhone) {
+    const { data: prevRows } = await supabase.from("scheduled_followups").select("customer_phone,customer_name").limit(500);
+    const seen = new Set();
+    targets = (prevRows || [])
+      .map((r) => ({
+        phone: String(r?.customer_phone || "").replace(/\D/g, ""),
+        name: r?.customer_name || null,
+      }))
+      .filter((t) => {
+        if (t.phone.length < 10 || seen.has(t.phone)) return false;
+        seen.add(t.phone);
+        return true;
+      });
+  }
+
   if (targets.length === 0) {
     return NextResponse.json(
       { success: false, error: 'नंबर रिकामा आहे आणि Leads मध्ये कोणताही वैध नंबर सापडला नाही.' },
