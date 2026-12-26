@@ -356,6 +356,7 @@ export default function DashboardPage() {
   const [scheduledQueue, setScheduledQueue] = useState<any[]>([]);
   const [queueLoading, setQueueLoading] = useState<boolean>(false);
   const [sendingNowId, setSendingNowId] = useState<string>('');
+  const [expandedQueueBatches, setExpandedQueueBatches] = useState<Record<string, boolean>>({});
 
   const isAdminUser = loggedInEmail.trim().toLowerCase() === ADMIN_EMAIL.toLowerCase();
 
@@ -3087,65 +3088,116 @@ const handleSendScheduledNow = async (itemId: string) => {
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-800 text-slate-300">
-                            {scheduledQueue.map((item) => {
-                              const isPending = item.status === 'pending';
-                              const isSent = item.status === 'sent';
-                              return (
-                                <tr key={item.id} className="hover:bg-slate-900/40">
-                                  <td className="p-3 font-mono font-bold text-blue-400">
-                                    +{item.customer_phone}
-                                  </td>
-                                  <td className="p-3">
-                                    <span className="px-2 py-0.5 rounded-lg bg-slate-800 text-slate-200 text-[10px] font-bold">
-                                      {item.campaign_type === 'webinar_reminder'
-                                        ? '⏰ Webinar'
-                                        : '🔁 Follow-Up'}
-                                    </span>
-                                  </td>
-                                  <td className="p-3 font-mono text-[11px]">
-                                    {item.send_at ? new Date(item.send_at).toLocaleString() : '-'}
-                                  </td>
-                                  <td className="p-3 max-w-[260px] truncate" title={item.message_text}>
-                                    {item.message_text}
-                                  </td>
-                                  <td className="p-3">
-                                    <span
-                                      className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
-                                        isSent
-                                          ? 'bg-emerald-950 text-emerald-400 border border-emerald-500/30'
-                                          : isPending
-                                          ? 'bg-amber-950 text-amber-400 border border-amber-500/30'
-                                          : 'bg-rose-950 text-rose-400 border border-rose-500/30'
-                                      }`}
-                                    >
-                                      {isSent ? '✅ Sent' : isPending ? '⏳ Pending' : '❌ Failed'}
-                                    </span>
-                                  </td>
-                                  <td className="p-3 text-center">
-                                    <div className="flex items-center justify-center gap-2">
-                                      {isPending && (
-                                        <button
-                                          type="button"
-                                          disabled={sendingNowId === item.id}
-                                          onClick={() => handleSendScheduledNow(item.id)}
-                                          className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg font-bold text-[10px] cursor-pointer"
-                                        >
-                                          {sendingNowId === item.id ? 'Sending...' : '🚀 Send Now'}
-                                        </button>
-                                      )}
-                                      <button
-                                        type="button"
-                                        onClick={() => handleCancelScheduledItem(item.id)}
-                                        className="px-2.5 py-1 bg-rose-600/20 text-rose-400 hover:bg-rose-600 hover:text-white rounded-lg font-bold text-[10px] cursor-pointer"
-                                      >
-                                        🗑️ Cancel
-                                      </button>
-                                    </div>
-                                  </td>
-                                </tr>
-                              );
-                            })}
-                          </tbody>
+  {Object.values(
+    scheduledQueue.reduce((acc: Record<string, any>, item: any) => {
+      const timeKey = item.send_at ? String(item.send_at).slice(0, 16) : "";
+      const key = `${item.campaign_type || "followup"}|${timeKey}|${item.message_text || ""}`;
+      if (!acc[key]) {
+        acc[key] = {
+          key,
+          campaign_type: item.campaign_type,
+          send_at: item.send_at,
+          message_text: item.message_text,
+          items: [],
+        };
+      }
+      acc[key].items.push(item);
+      return acc;
+    }, {})
+  ).map((batch: any) => {
+    const items = batch.items || [];
+    const primaryItem = items[0];
+    const isExpanded = !!expandedQueueBatches[batch.key];
+    const pendingCount = items.filter((i: any) => i.status === "pending").length;
+    const sentCount = items.filter((i: any) => i.status === "sent").length;
+    const failedCount = items.filter((i: any) => i.status === "failed").length;
+    const isPending = pendingCount > 0;
+    const isSent = !isPending && sentCount > 0;
+
+    return (
+      <React.Fragment key={batch.key}>
+        <tr className="hover:bg-slate-900/40">
+          <td className="p-3 font-mono font-bold text-blue-400">
+            {items.length > 1 ? (
+              <button
+                type="button"
+                onClick={() =>
+                  setExpandedQueueBatches((prev) => ({
+                    ...prev,
+                    [batch.key]: !prev[batch.key],
+                  }))
+                }
+                className="px-2.5 py-1 rounded-lg bg-blue-950/80 hover:bg-blue-900 text-blue-300 border border-blue-500/30 text-[11px] font-sans font-bold cursor-pointer"
+              >
+                {isExpanded ? "Hide Numbers" : `View Numbers (${items.length})`}
+              </button>
+            ) : (
+              <span>+{primaryItem?.customer_phone}</span>
+            )}
+          </td>
+          <td className="p-3">
+            <span className="px-2 py-0.5 rounded-lg bg-slate-800 text-slate-200 text-[10px] font-bold">
+              {batch.campaign_type === "webinar_reminder" ? "Webinar" : "Follow-Up"}
+            </span>
+          </td>
+          <td className="p-3 font-mono text-[11px]">
+            {batch.send_at ? new Date(batch.send_at).toLocaleString() : "-"}
+          </td>
+          <td className="p-3 max-w-[260px] truncate" title={batch.message_text}>
+            {batch.message_text}
+          </td>
+          <td className="p-3">
+            <span
+              className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
+                isSent
+                  ? "bg-emerald-950 text-emerald-400 border border-emerald-500/30"
+                  : isPending
+                  ? "bg-amber-950 text-amber-400 border border-amber-500/30"
+                  : "bg-rose-950 text-rose-400 border border-rose-500/30"
+              }`}
+            >
+              {isPending
+                ? `Pending (${pendingCount})`
+                : isSent
+                ? `Sent (${sentCount})`
+                : `Failed (${failedCount})`}
+            </span>
+          </td>
+          <td className="p-3 text-center">
+            {isPending && primaryItem ? (
+              <button
+                type="button"
+                disabled={sendingNowId === primaryItem.id}
+                onClick={() => handleSendScheduledNow(primaryItem)}
+                className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-[11px] font-bold cursor-pointer"
+              >
+                {sendingNowId === primaryItem.id ? "Sending..." : "Send Now"}
+              </button>
+            ) : (
+              <span className="text-slate-500 text-[11px]">-</span>
+            )}
+          </td>
+        </tr>
+        {isExpanded && items.length > 1 && (
+          <tr className="bg-[#070b14]">
+            <td colSpan={6} className="p-3">
+              <div className="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto">
+                {items.map((it: any) => (
+                  <span
+                    key={it.id}
+                    className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 font-mono text-[10px] text-slate-300"
+                  >
+                    +{it.customer_phone} ({it.status})
+                  </span>
+                ))}
+              </div>
+            </td>
+          </tr>
+        )}
+      </React.Fragment>
+    );
+  })}
+</tbody>
                         </table>
                       </div>
                     )}
