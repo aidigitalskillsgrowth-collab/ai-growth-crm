@@ -122,3 +122,20 @@ export async function POST(req: NextRequest) {
     rows: inserted ?? [],
   });
 }
+
+
+export async function DELETE(req: NextRequest) {
+  try {
+    const id = req.nextUrl.searchParams.get("id");
+    if (!id) {
+      return NextResponse.json({ success: false, error: "id required" }, { status: 400 });
+    }
+    const { error } = await supabase.from("scheduled_followups").delete().eq("id", id);
+    if (error) {
+      return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+    }
+    return NextResponse.json({ success: true });
+  } catch (err: any) {
+    return NextResponse.json({ success: false, error: err?.message || "Delete failed" }, { status: 500 });
+  }
+}
