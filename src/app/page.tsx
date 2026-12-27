@@ -3038,7 +3038,7 @@ const handleSendScheduledNow = async (itemId: string) => {
                       </span>
                     </div>
 
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3.5 items-end">
                       <div>
                         <label className="block text-slate-300 font-bold mb-1">प्रकार निवडा</label>
                         <select
@@ -3062,7 +3062,7 @@ const handleSendScheduledNow = async (itemId: string) => {
                           className="w-full bg-[#07090e] border border-slate-700 rounded-xl p-2.5 text-white font-mono outline-none"
                         />
                       </div>
-                      <div className="grid grid-cols-2 gap-2">
+                      <div className="md:col-span-2 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                         <div>
                           <label className="block text-slate-300 font-bold mb-1">दिवस (Delay Days)</label>
                           <input
@@ -3099,7 +3099,7 @@ const handleSendScheduledNow = async (itemId: string) => {
                             className="w-full bg-[#07090e] border border-slate-700 rounded-xl p-2.5 text-blue-400 font-bold outline-none"
                           />
                         </div>
-                      </div>
+                    </div>
                     </div>
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
