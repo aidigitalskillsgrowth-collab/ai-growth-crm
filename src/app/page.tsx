@@ -2052,10 +2052,10 @@ const handleSendScheduledNow = async (itemId: string) => {
                   onChange={(e) => setNewWfForm({ ...(newWfForm as any), followup_delay_minutes: e.target.value })}
                   className="w-full bg-[#080b12] border border-slate-700 rounded-xl px-3 py-2 text-white outline-none"
                 >
-                  <option value="0">None (???? ????? ???????)</option>
-                  <option value="60">1 Hour ????</option>
-                  <option value="360">6 Hours ????</option>
-                  <option value="1440">24 Hours ????</option>
+                  <option value="0">None (Only Instant Reply)</option>
+                  <option value="60">After 1 Hour</option>
+                  <option value="360">After 6 Hours</option>
+                  <option value="1440">After 24 Hours</option>
                 </select>
               </div>
               <div>
@@ -2064,7 +2064,7 @@ const handleSendScheduledNow = async (itemId: string) => {
                   type="text"
                   value={(newWfForm as any).followup_message || ''}
                   onChange={(e) => setNewWfForm({ ...(newWfForm as any), followup_message: e.target.value })}
-                  placeholder="???. ???????! ??? ??????? ?????? ??? ???"
+                  placeholder="e.g. Hi! Are you still interested in booking your seat?"
                   className="w-full bg-[#080b12] border border-slate-700 rounded-xl px-3 py-2 text-white outline-none"
                 />
               </div>
@@ -3274,10 +3274,10 @@ const handleSendScheduledNow = async (itemId: string) => {
                           }
                           className="w-full bg-[#07090e] border border-slate-700 rounded-xl p-2.5 text-white outline-none cursor-pointer"
                         >
-                          <option value="0">None (???? ????? ???????)</option>
-                          <option value="60">1 Hour ????</option>
-                          <option value="360">6 Hours ????</option>
-                          <option value="1440">24 Hours ????</option>
+                          <option value="0">None (Only Instant Reply)</option>
+                          <option value="60">After 1 Hour</option>
+                          <option value="360">After 6 Hours</option>
+                          <option value="1440">After 24 Hours</option>
                         </select>
                       </div>
                       <div>
@@ -3290,7 +3290,7 @@ const handleSendScheduledNow = async (itemId: string) => {
                           onChange={(e) =>
                             setNewWfForm({ ...(newWfForm as any), followup_message: e.target.value })
                           }
-                          placeholder="???. ???????! ?????? ??????????? ??????? ??? ??? ?????? ??? ???"
+                          placeholder="e.g. Hi! Are you still interested in booking your seat?"
                           className="w-full bg-[#07090e] border border-slate-700 rounded-xl p-2.5 text-white outline-none"
                         />
                       </div>
