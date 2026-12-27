@@ -668,6 +668,30 @@ const handleSendScheduledNow = async (itemId: string) => {
     }
   };
 
+  
+  // PERMANENT_LEAD_DELETE_APPLIED
+  const deleteLeadFromSupabase = async (lead: any) => {
+    const phoneId = String(clientSettings?.metaPhoneId || '').trim();
+    const rawPhone = String(lead?.phone || '').trim();
+    const digits = rawPhone.replace(/\D/g, '');
+    const local10 = digits.replace(/^91/, '').slice(-10);
+
+    if (lead?.id) {
+      const { error } = await supabase.from('leads').delete().eq('id', lead.id);
+      if (!error) return { ok: true };
+    }
+    if (phoneId && local10) {
+      const { error } = await supabase
+        .from('leads')
+        .delete()
+        .eq('meta_phone_id', phoneId)
+        .in('phone', [rawPhone, digits, local10, '91' + local10].filter(Boolean));
+      if (!error) return { ok: true };
+      return { ok: false, error: error.message };
+    }
+    return { ok: false, error: 'Missing lead id or phone' };
+  };
+
   const fetchClientLeadsFromSupabase = async () => {
     try {
       const phoneId = String(clientSettings.metaPhoneId || '').trim();
