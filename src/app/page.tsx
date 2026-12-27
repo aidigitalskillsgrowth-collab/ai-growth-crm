@@ -351,6 +351,7 @@ export default function DashboardPage() {
   const [schedMode, setSchedMode] = useState<'followup' | 'webinar'>('followup');
   const [schedPhone, setSchedPhone] = useState<string>('');
   const [schedDelayDays, setSchedDelayDays] = useState<string>('2');
+  const [schedDelayHours, setSchedDelayHours] = useState<string>('0');
   const [schedMinsBefore, setSchedMinsBefore] = useState<string>('30');
   const [schedWebinarTime, setSchedWebinarTime] = useState<string>('');
   const [schedMessage, setSchedMessage] = useState<string>('');
@@ -562,7 +563,7 @@ export default function DashboardPage() {
         const b = schedWebinarTime ? new Date(schedWebinarTime).getTime() : Date.now();
         sendAtIso = new Date((Number.isNaN(b) ? Date.now() : b) - Number(schedMinsBefore || 0) * 60000).toISOString();
       } else {
-        sendAtIso = new Date(Date.now() + Number(schedDelayDays || 0) * 86400000).toISOString();
+        sendAtIso = new Date(Date.now() + Number(schedDelayDays || 0) * 86400000 + Number(schedDelayHours || 0) * 3600000).toISOString();
       }
       const res = await fetch("/api/scheduled-followups", {
         method: "POST",
@@ -3071,6 +3072,22 @@ const handleSendScheduledNow = async (itemId: string) => {
                             min="0"
                             className="w-full bg-[#07090e] border border-slate-700 rounded-xl p-2.5 text-emerald-400 font-bold outline-none"
                           />
+                        </div>
+                        <div>
+                          <label className="block text-slate-300 font-bold mb-1">तास (Delay Hours)</label>
+                          <select
+                            value={schedDelayHours}
+                            onChange={(e) => setSchedDelayHours(e.target.value)}
+                            className="w-full bg-[#07090e] border border-slate-700 rounded-xl p-2.5 text-amber-400 font-bold outline-none cursor-pointer"
+                          >
+                            <option value="0">0 Hours</option>
+                            <option value="1">1 Hour</option>
+                            <option value="2">2 Hours</option>
+                            <option value="4">4 Hours</option>
+                            <option value="6">6 Hours</option>
+                            <option value="12">12 Hours</option>
+                            <option value="24">24 Hours</option>
+                          </select>
                         </div>
                         <div>
                           <label className="block text-slate-300 font-bold mb-1">Webinar Min Before</label>
