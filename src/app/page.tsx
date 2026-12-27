@@ -3261,6 +3261,40 @@ const handleSendScheduledNow = async (itemId: string) => {
                           <option value="ai_reply">2. Save Lead + Gemini AI Smart Reply</option>
                         </select>
                       </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-slate-300 font-bold mb-1">
+                          Follow-Up Delay (Dropdown)
+                        </label>
+                        <select
+                          value={(newWfForm as any).followup_delay_minutes || '0'}
+                          onChange={(e) =>
+                            setNewWfForm({ ...(newWfForm as any), followup_delay_minutes: e.target.value })
+                          }
+                          className="w-full bg-[#07090e] border border-slate-700 rounded-xl p-2.5 text-white outline-none cursor-pointer"
+                        >
+                          <option value="0">None (???? ????? ???????)</option>
+                          <option value="60">1 Hour ????</option>
+                          <option value="360">6 Hours ????</option>
+                          <option value="1440">24 Hours ????</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-slate-300 font-bold mb-1">
+                          Follow-Up Message (Auto Scheduled)
+                        </label>
+                        <input
+                          type="text"
+                          value={(newWfForm as any).followup_message || ''}
+                          onChange={(e) =>
+                            setNewWfForm({ ...(newWfForm as any), followup_message: e.target.value })
+                          }
+                          placeholder="???. ???????! ?????? ??????????? ??????? ??? ??? ?????? ??? ???"
+                          className="w-full bg-[#07090e] border border-slate-700 rounded-xl p-2.5 text-white outline-none"
+                        />
+                      </div>
+                    </div>
                     </div>
 
                     {newWfForm.action_type === 'custom_reply' && (
