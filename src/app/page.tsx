@@ -1933,8 +1933,16 @@ const handleSendScheduledNow = async (itemId: string) => {
     setIsLeadModalOpen(false);
   };
 
-  const handleDeleteLead = (id: string, name: string) => {
-    if (confirm(`नक्की '${name}' ही लीड हटवायची आहे का?`)) { setLeads(prev => prev.filter(l => l.id !== id)); }
+    const handleDeleteLead = async (id: string, name: string) => {
+    if (!confirm(`नक्की '${name}' ही लीड कायमची हटवायची आहे का?`)) return;
+    const target = leads.find((l: any) => l.id === id);
+    const res = await deleteLeadFromSupabase(target || { id });
+    if (!res.ok) {
+      alert('❌ लीड Supabase मधून डिलीट झाली नाही: ' + (res.error || 'Permission denied'));
+      await fetchClientLeadsFromSupabase();
+      return;
+    }
+    setLeads((prev: any[]) => prev.filter((l: any) => l.id !== id));
   };
 
   const handleStatusChange = async (id: string, newStatus: string) => {
