@@ -2044,6 +2044,31 @@ const handleSendScheduledNow = async (itemId: string) => {
               </button>
             )}
           </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">Follow-Up Delay</label>
+                <select
+                  value={(newWfForm as any).followup_delay_minutes || '0'}
+                  onChange={(e) => setNewWfForm({ ...(newWfForm as any), followup_delay_minutes: e.target.value })}
+                  className="w-full bg-[#080b12] border border-slate-700 rounded-xl px-3 py-2 text-white outline-none"
+                >
+                  <option value="0">None (???? ????? ???????)</option>
+                  <option value="60">1 Hour ????</option>
+                  <option value="360">6 Hours ????</option>
+                  <option value="1440">24 Hours ????</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">Follow-Up Message</label>
+                <input
+                  type="text"
+                  value={(newWfForm as any).followup_message || ''}
+                  onChange={(e) => setNewWfForm({ ...(newWfForm as any), followup_message: e.target.value })}
+                  placeholder="???. ???????! ??? ??????? ?????? ??? ???"
+                  className="w-full bg-[#080b12] border border-slate-700 rounded-xl px-3 py-2 text-white outline-none"
+                />
+              </div>
+            </div>
           <div className="flex items-center gap-2">
             {currentSite.customDomain ? (
               <span className="px-3 py-1 bg-blue-950 text-blue-400 border border-blue-500/30 rounded-xl font-bold font-mono">🌐 {currentSite.customDomain}</span>
